@@ -105,11 +105,26 @@ Fill(const SColor *c, sword x1, sword y1, sword x2, sword y2)
     GrFillRect(curGs, x1, y1, x2, y2);
 }
 
+static Boolean sBold;                   /* am Bildschirm doppelt zeichnen */
+
+/***********************************************************************
+ *              Font
+ ***********************************************************************
+ * ZWECK:       Schrift einstellen.
+ * PARAMETER:   size  Groesse in Punkt; am Bildschirm nur 9, 10, 12, 14, 18
+ *              bold  fett
+ * VORGEHEN:    Am Bildschirm steht alles in Berkeley, der Systemschrift der
+ *              Menues und Knoepfe. Sie ist Punkt fuer Punkt gezeichnet und
+ *              darum auch klein gut lesbar, aber nur in den genannten
+ *              Groessen vorhanden. Der Drucker bekommt die Umrissschrift
+ *              URW Sans, die in jeder Groesse glatt ist.
+ ***********************************************************************/
 static void
 Font(word size, Boolean bold)
 {
-    GrSetFont(curGs, FID_DTC_URW_SANS, MakeWWFixed(size));
-    if (bold) GrSetTextStyle(curGs, TS_BOLD, 0);
+    GrSetFont(curGs, sPrinting ? FID_DTC_URW_SANS : FID_BERKELEY, MakeWWFixed(size));
+    sBold = bold && size >= 12;
+    if (bold && sPrinting) GrSetTextStyle(curGs, TS_BOLD, 0);
     else GrSetTextStyle(curGs, 0, TS_BOLD);
 }
 
@@ -119,16 +134,26 @@ Width(const char *s)
     return (sword) GrTextWidth(curGs, s, 0);
 }
 
+/* Text ausgeben, n Zeichen (0 = alle). Berkeley hat keinen fetten Schnitt;
+ * am Bildschirm wird fetter Text darum um einen Punkt versetzt ein zweites
+ * Mal gezeichnet. 9 und 10 Punkt sind schon von sich aus kraeftig. */
+static void
+OutText(sword x, sword y, const char *s, word n)
+{
+    GrDrawText(curGs, x, y, s, n);
+    if (sBold && !sPrinting) GrDrawText(curGs, x + 1, y, s, n);
+}
+
 /* Text rechtsbuendig an x, Text mittig um x */
 static void
 TextRight(const char *s, sword x, sword y)
 {
-    GrDrawText(curGs, x - Width(s), y, s, 0);
+    OutText(x - Width(s), y, s, 0);
 }
 static void
 TextCenter(const char *s, sword x, sword y)
 {
-    GrDrawText(curGs, x - Width(s) / 2, y, s, 0);
+    OutText(x - Width(s) / 2, y, s, 0);
 }
 
 /* Text ab x, hoechstens w breit; was nicht passt, endet mit "..." */
@@ -140,13 +165,13 @@ TextFit(const char *s, sword x, sword y, sword w)
 
     if (!n || w < 4) return;
     if (Width(s) <= w) {
-        GrDrawText(curGs, x, y, s, 0);
+        OutText(x, y, s, 0);
         return;
     }
     dots = Width("\311");
     while (n > 1 && (sword) GrTextWidth(curGs, s, n) + dots > w) n--;
-    GrDrawText(curGs, x, y, s, n);
-    GrDrawText(curGs, x + (sword) GrTextWidth(curGs, s, n), y, "\311", 0);
+    OutText(x, y, s, n);
+    OutText(x + (sword) GrTextWidth(curGs, s, n), y, "\311", 0);
 }
 
 /* Zeilenhoehe zur Schriftgroesse */
@@ -179,7 +204,7 @@ Wrap(const char *s, sword x, sword y, sword w, sword lh, word max)
         while (s[i] && s[i] != ' ') i++;            /* hinter das naechste Wort */
         if (end > start && (sword) GrTextWidth(curGs, s + start, i - start) > w) {
             if (lines + 1 == max) break;            /* letzte Zeile: Rest kuerzen */
-            GrDrawText(curGs, x, y, s + start, end - start);
+            OutText(x, y, s + start, end - start);
             y += lh;
             lines++;
             start = end;
@@ -228,15 +253,21 @@ LayoutTable(void)
 
     /* Schrift: im Plan so gross wie moeglich, in der Woche kleiner, damit
      * Platz fuer die Eintraege bleibt */
+    if (!sPrinting) {
+        /* Bildschirm: nur Groessen, die es als Systemschrift gibt */
+        tb.big = tb.rowH >= 60 ? (tb.week ? 14 : 18) :
+                 tb.rowH >= 44 ? (tb.week ? 12 : 14) : tb.rowH >= 16 ? 12 : 10;
+        tb.small = tb.week && tb.rowH >= 44 ? 12 : 10;
+        tb.timeW = tb.small == 12 ? 88 : 74;
+        return;
+    }
     tb.big = tb.rowH / 3;
     if (tb.week && tb.big > 11) tb.big = 11;
     if (tb.big > 16) tb.big = 16;
     if (tb.big < 11) tb.big = 11;               /* kleiner wird fett unleserlich */
     tb.small = tb.big * 3 / 4;
     if (tb.small < 9) tb.small = 9;
-    /* Eintraege am Schirm besser lesbar, sobald die Zeilen hoch genug sind */
-    if (!sPrinting && tb.week && tb.rowH >= 44) tb.small = 11;
-    if (sPrinting && tb.w < PAGE_W / 2) {       /* kleine Plaene */
+    if (tb.w < PAGE_W / 2) {       /* kleine Plaene */
         tb.big = 9;
         tb.small = 7;
     }
@@ -295,12 +326,44 @@ HitTable(sword x, sword y, word *day, word *less)
 
 /* ---------- Felder zeichnen ---------- */
 
-/* Name eines Fachs, der in w passt: ganz, sonst Kuerzel */
-static const char *
-NameFor(const SSubject *s, sword w)
+/***********************************************************************
+ *              DrawName
+ ***********************************************************************
+ * ZWECK:       Name eines Fachs fett in ein Feld schreiben, w breit.
+ * VORGEHEN:    Passt er nicht, am Bildschirm erst eine kleinere
+ *              Systemschrift versuchen, dann das Kuerzel nehmen.
+ ***********************************************************************/
+static void
+DrawName(const SSubject *s, sword x, sword y, sword w)
 {
-    if (Width(s->name) <= w || !s->abbr[0]) return s->name;
-    return s->abbr;
+    word size = tb.big;
+
+    Font(size, TRUE);
+    while (!sPrinting && size > 10 && Width(s->name) >= w) {
+        size = size > 14 ? 14 : size > 12 ? 12 : 10;
+        Font(size, TRUE);
+    }
+    if (Width(s->name) <= w || !s->abbr[0]) {
+        TextFit(s->name, x, y + (sword) (tb.big - size) / 2, w);
+    } else {
+        Font(tb.big, TRUE);
+        TextFit(s->abbr, x, y, w);
+    }
+}
+
+/* Lehrer, der in w passt: "Frau Busch", sonst nur "Busch". Klassen
+ * bleiben, wie sie sind. */
+static const char *
+WhoFor(const SSubject *s, sword w)
+{
+    const char *p = s->who, *q;
+
+    while (sPlan.role == ROLE_PUPIL && Width(p) > w) {
+        q = strchr(p, ' ');
+        if (!q || !q[1]) break;
+        p = q + 1;
+    }
+    return p;
 }
 
 /* faellt der Unterricht aus? Eintrag fuer die Stunde oder den ganzen Tag */
@@ -373,7 +436,7 @@ DrawEntries(word date, word less, sword x, sword y, sword x2, sword y2)
 static void
 DrawCell(word d, word less, Boolean sel)
 {
-    static char t[NAME_LEN + ROOM_LEN];
+    static char t[WHO_LEN + ROOM_LEN];
     const SCell    *c = NULL;
     const SSubject *s = NULL;
     const char     *room = "";
@@ -405,15 +468,14 @@ DrawCell(word d, word less, Boolean sel)
             tb.rowH >= LineH(tb.big) + LineH(tb.small) + 2) {
             /* zwei Zeilen: Fach, darunter Lehrer/Klasse und Raum */
             y = y1 + (tb.rowH - LineH(tb.big) - LineH(tb.small)) / 2;
-            Font(tb.big, TRUE);
-            TextFit(NameFor(s, w), x, y, w);
+            DrawName(s, x, y, w);
             y += LineH(tb.big);
             Font(tb.small, FALSE);
             if (room[0]) {
                 rw = Width(room) + 6;
                 TextRight(room, x2 - 4, y);
             }
-            TextFit(s->who, x, y, w - rw);
+            TextFit(WhoFor(s, w - rw), x, y, w - rw);
         } else {
             /* eine Zeile: Fach, rechts der Raum (Lehrer: die Klasse) */
             if (!tb.week) y = y1 + (tb.rowH - LineH(tb.big)) / 2;
@@ -422,12 +484,13 @@ DrawCell(word d, word less, Boolean sel)
             if (t[0] && room[0]) strcat(t, " ");
             strcat(t, room);
             Font(tb.small, FALSE);
+            /* zu eng fuer beides: Beim Lehrer zaehlt die Klasse */
+            if (sPlan.role == ROLE_TEACHER && Width(t) >= w * 2 / 3) strcpy(t, s->who);
             if (t[0] && Width(t) < w * 2 / 3) {
                 rw = Width(t) + 5;
                 TextRight(t, x2 - 4, y + (tb.big - tb.small));
             }
-            Font(tb.big, TRUE);
-            TextFit(NameFor(s, w - rw), x, y, w - rw);
+            DrawName(s, x, y, w - rw);
             y += LineH(tb.big);
         }
     }
@@ -452,7 +515,7 @@ static void
 DrawTable(word day, word less)
 {
     static char t[40];
-    word  d, l;
+    word  d, l, size;
     sword x1, x2, y1, y2, y;
 
     LayoutTable();
@@ -468,14 +531,21 @@ DrawTable(word day, word less)
     /* Kopfzeile: Zeit, Tage, in der Woche mit Datum */
     y1 = tb.y;
     y2 = tb.y + tb.headH;
-    y = y1 + (tb.headH - LineH(tb.big)) / 2;
+    size = tb.big;
+    if (!sPrinting) {
+        /* Systemschrift: 12 Punkt, 10 in schmalen Spalten */
+        size = tb.week ? (ColX(1) - ColX(0) >= 130 ? 12 : 10) :
+                         (ColX(1) - ColX(0) >= 95 ? 12 : 10);
+    }
+    y = y1 + (tb.headH - LineH(size)) / 2;
     PLine(&cGrid);
     Fill(&cDays, tb.x, y1, ColX(0), y2);
     GrDrawRect(curGs, tb.x, y1, ColX(0), y2);
     if (tb.times) {
         Font(tb.small, FALSE);
         PText(&cGray);
-        TextCenter(STR(@StrZeit), tb.x + tb.timeW / 2, y + 1);
+        TextCenter(STR(@StrZeit), tb.x + tb.timeW / 2,
+                   y1 + (tb.headH - LineH(tb.small)) / 2);
     }
     PText(&cBlack);
     for (d = 0; d < sPlan.nDays; d++) {
@@ -484,7 +554,7 @@ DrawTable(word day, word less)
         Fill(tb.week && !sPrinting && tb.monday + d == sToday ? &cToday : &cDays,
              x1, y1, x2, y2);
         GrDrawRect(curGs, x1, y1, x2, y2);
-        Font(tb.big, TRUE);
+        Font(size, TRUE);
         t[0] = 0;
         AddField(t, STR(@StrTage), d);
         if (tb.week) {
@@ -506,7 +576,7 @@ DrawTable(word day, word less)
     if (tb.week) {
         Fill(&cTime, tb.x, y2, ColX(0), y2 + tb.dayH);
         GrDrawRect(curGs, tb.x, y2, ColX(0), y2 + tb.dayH);
-        Font(tb.small, FALSE);
+        Font(sPrinting ? tb.small : 10, FALSE);
         PText(&cGray);
         TextFit(STR(@StrGanzer), tb.x + 4, y2 + 3, tb.timeW - 6);
     }
@@ -532,7 +602,7 @@ DrawTable(word day, word less)
             TextCenter(t, tb.x + tb.timeW / 2, y);
         } else if (tb.times) {                  /* eine Zeile: 1  8:00 */
             y = y1 + (tb.rowH - LineH(tb.big)) / 2;
-            GrDrawText(curGs, tb.x + 4, y, t, 0);
+            OutText(tb.x + 4, y, t, 0);
             t[0] = 0;
             AddTime(t, sPlan.from[l]);
             Font(tb.small, FALSE);
@@ -554,7 +624,7 @@ DrawTable(word day, word less)
 /* ---------- Aufgabenliste ---------- */
 
 /* Spalten in Tausendstel der Breite: Haken, Datum, Stunde, Fach, Art, Text */
-static const word listCol[7] = { 0, 34, 190, 262, 414, 584, 1000 };
+static const word listCol[7] = { 0, 34, 194, 272, 430, 610, 1000 };
 
 static sword
 ListX(sword x, sword w, word i)
@@ -575,7 +645,7 @@ DrawListHead(sword x, sword y, sword w, sword h, word size)
     for (i = 1; i < 6; i++) {
         t[0] = 0;
         AddField(t, STR(@StrSpalten), i);
-        GrDrawText(curGs, ListX(x, w, i) + 4, y + (h - LineH(size)) / 2, t, 0);
+        OutText(ListX(x, w, i) + 4, y + (h - LineH(size)) / 2, t, 0);
     }
 }
 
@@ -619,7 +689,7 @@ DrawListRow(word n, sword x, sword y, sword w, sword h, word size, Boolean sel)
         t[0] = 0;
         AddNum(t, e.less + 1, FALSE);
         strcat(t, ".");
-        GrDrawText(curGs, ListX(x, w, 2) + 4, ty, t, 0);
+        OutText(ListX(x, w, 2) + 4, ty, t, 0);
     }
     if (ValidSubj(e.subj)) {
         SSubject *s = &sPlan.subj[e.subj];

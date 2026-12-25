@@ -132,7 +132,8 @@
 
 /* Anzeige in Bildpunkten */
 #define HDR_H        26                     /* Kopfleiste */
-#define PAL_W        122                    /* Fachleiste links */
+/* Fachleiste links; im grossen Fenster breiter, fuer die groessere Schrift */
+#define PAL_W        (sW >= 700 ? 146 : 122)
 #define VIEW_W       612                    /* Startgroesse, passt auf VGA */
 #define VIEW_H       340
 #define MIN_VIEW_W   540

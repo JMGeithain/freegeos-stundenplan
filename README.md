@@ -26,6 +26,12 @@ A/B-Woche) nach `DOCUMENT` kopieren.
   Lehrer legen je Klasse ein Fach an (Mathematik 7b, Mathematik 9a).
 - *Plan → Stundenzeiten*: einzeln oder aus Beginn, Dauer und Pausen berechnen
 
+## Schrift
+
+Am Bildschirm steht alles in **Berkeley**, der Systemschrift der Menüs, und nur
+in ihren echten Größen (9, 10, 12, 14, 18 Punkt). Je größer das Fenster, desto
+größer die Schrift. Gedruckt wird mit der Umrissschrift URW Sans.
+
 ## Bedienung
 
 **Maus:** Fach in der Leiste anklicken, dann die Stunden im Plan. Mit

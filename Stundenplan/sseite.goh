@@ -68,7 +68,7 @@ PaintPalette(void)
 
     PalLayout(&cols, &rows, &h);
     w = PAL_W / cols;
-    size = h >= 17 ? 12 : h >= 14 ? 11 : 9;
+    size = h >= 16 && sW >= 700 ? 12 : h >= 12 ? 10 : 9;
     Fill(&cTime, 0, HDR_H, PAL_W, sH);
     for (i = 0; i < sNumSubj + PAL_TOOLS; i++) {
         x = (sword) (i / rows) * w;
@@ -195,15 +195,16 @@ PaintList(void)
 {
     static char t[30];
     word  i, rows = ListRows();
+    word  size = sW >= 740 ? 12 : 10;           /* Systemschrift */
     sword y = HDR_H + 20;
 
     t[0] = 0;
     strcat(t, STR(@StrStand));
     AddDate(t, sToday, TRUE);
     Header(sFilter == LIST_OPEN ? STR(@StrOffen) : STR(@StrAlle), t);
-    DrawListHead(0, HDR_H, sW, 20, 12);
+    DrawListHead(0, HDR_H, sW, 20, size);
     for (i = sListTop; i < sNumList && i < sListTop + rows; i++) {
-        DrawListRow(sList[i], 0, y, sW, LIST_ROW, 12, i == sListSel);
+        DrawListRow(sList[i], 0, y, sW, LIST_ROW, size, i == sListSel);
         y += LIST_ROW;
     }
     Fill(&cWhite, 0, y, sW, sH);
