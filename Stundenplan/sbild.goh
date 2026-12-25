@@ -1,0 +1,643 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     sbild.goh  -  Farben, Schrift und die Tabelle zeichnen
+ *
+ *  Bildschirm und Drucker benutzen denselben Code. Was gezeichnet wird,
+ *  steht in tb (STable): Rechteck, Woche, Art der Tabelle. LayoutTable()
+ *  rechnet daraus Spalten und Zeilen aus; damit arbeiten das Zeichnen
+ *  (DrawTable, DrawCell) und die Maus (HitTable).
+ *
+ ***********************************************************************/
+
+/* Farbe: Index fuer 16 Farben, dazu der genaue Farbton */
+typedef struct {
+    byte idx, r, g, b;
+} SColor;
+
+static const SColor cWhite  = { C_WHITE,      255, 255, 255 };
+static const SColor cBlack  = { C_BLACK,        0,   0,   0 };
+static const SColor cHead   = { C_BLUE,        38,  84, 140 };  /* Kopfleiste */
+static const SColor cGray   = { C_DARK_GRAY,   96, 100, 108 };  /* Nebentext */
+static const SColor cGrid   = { C_LIGHT_GRAY, 186, 192, 200 };  /* Linien */
+static const SColor cTime   = { C_WHITE,      240, 243, 247 };  /* Zeitspalte */
+static const SColor cDays   = { C_LIGHT_GRAY, 216, 224, 234 };  /* Wochentage */
+static const SColor cToday  = { C_YELLOW,     255, 224, 120 };  /* heute */
+static const SColor cOff    = { C_LIGHT_GRAY, 226, 226, 228 };  /* faellt aus */
+static const SColor cSel    = { C_LIGHT_CYAN, 200, 220, 245 };  /* gewaehlt */
+static const SColor cRed    = { C_RED,        196,  20,  30 };  /* ueberfaellig */
+
+/* Fachfarben: kraeftig (Streifen am Rand) und hell (Flaeche). Reihenfolge
+ * wie die Farbfelder SSuC0 bis SSuC11 im Fachdialog. */
+#define NUM_COLORS   12
+static const SColor sColors[NUM_COLORS][2] = {
+    { { C_RED,          214,  58,  58 }, { C_WHITE, 252, 218, 214 } },  /* rot */
+    { { C_LIGHT_RED,    240, 140,  30 }, { C_WHITE, 255, 230, 200 } },  /* orange */
+    { { C_YELLOW,       232, 200,  20 }, { C_WHITE, 255, 246, 190 } },  /* gelb */
+    { { C_LIGHT_GREEN,  130, 196,  60 }, { C_WHITE, 230, 246, 206 } },  /* hellgruen */
+    { { C_GREEN,         30, 140,  70 }, { C_WHITE, 208, 236, 214 } },  /* gruen */
+    { { C_CYAN,          20, 160, 160 }, { C_WHITE, 206, 240, 238 } },  /* tuerkis */
+    { { C_LIGHT_CYAN,    80, 170, 235 }, { C_WHITE, 216, 238, 254 } },  /* hellblau */
+    { { C_BLUE,          40,  90, 190 }, { C_WHITE, 212, 224, 250 } },  /* blau */
+    { { C_VIOLET,       130,  80, 190 }, { C_WHITE, 232, 220, 248 } },  /* violett */
+    { { C_LIGHT_VIOLET, 226, 100, 170 }, { C_WHITE, 252, 220, 238 } },  /* rosa */
+    { { C_BROWN,        150, 100,  60 }, { C_WHITE, 240, 226, 210 } },  /* braun */
+    { { C_DARK_GRAY,    130, 136, 146 }, { C_WHITE, 230, 232, 236 } }   /* grau */
+};
+
+/* Farben der Eintraege, Reihenfolge wie K_... */
+static const SColor kindCol[NUM_KINDS] = {
+    { C_BLUE,       30,  80, 190 },     /* Hausaufgabe */
+    { C_RED,       206,  20,  30 },     /* Arbeit */
+    { C_GREEN,      20, 130,  60 },     /* Thema */
+    { C_BROWN,     190, 110,   0 },     /* Termin */
+    { C_DARK_GRAY, 110, 110, 116 }      /* Ausfall */
+};
+
+/* die Tabelle, die gerade gezeichnet wird */
+typedef struct {
+    sword   x, y, w, h;                 /* Rechteck */
+    word    ab;                         /* 0 = Woche A, 1 = Woche B */
+    word    monday;                     /* Montag der Kalenderwoche */
+    Boolean week;                       /* mit Datum und Eintraegen */
+    Boolean blank;                      /* statt Eintraegen Schreiblinien */
+    Boolean times;                      /* Uhrzeiten zeigen */
+    /* von LayoutTable ausgerechnet: */
+    sword   timeW;                      /* Breite der Zeitspalte */
+    sword   headH;                      /* Hoehe der Zeile mit den Tagen */
+    sword   dayH;                       /* Zeile "Ganzer Tag", 0 = keine */
+    sword   rowH;                       /* Hoehe einer Stunde */
+    sword   rowY[MAX_LESS];             /* obere Kante jeder Stunde */
+    word    big, small;                 /* Schriftgroessen */
+} STable;
+
+static STable tb;
+
+#pragma code_seg("DrawCode")
+
+/* ---------- Farben und Text ---------- */
+
+/* Flaechen-, Linien- und Textfarbe setzen */
+static void
+PArea(const SColor *c)
+{
+    if (sRgb) GrSetAreaColor(curGs, CF_RGB, c->r, c->g, c->b);
+    else GrSetAreaColor(curGs, CF_INDEX, c->idx, 0, 0);
+}
+static void
+PLine(const SColor *c)
+{
+    if (sRgb) GrSetLineColor(curGs, CF_RGB, c->r, c->g, c->b);
+    else GrSetLineColor(curGs, CF_INDEX, c->idx, 0, 0);
+}
+static void
+PText(const SColor *c)
+{
+    if (sRgb) GrSetTextColor(curGs, CF_RGB, c->r, c->g, c->b);
+    else GrSetTextColor(curGs, CF_INDEX, c->idx, 0, 0);
+}
+
+/* gefuelltes Rechteck */
+static void
+Fill(const SColor *c, sword x1, sword y1, sword x2, sword y2)
+{
+    PArea(c);
+    GrFillRect(curGs, x1, y1, x2, y2);
+}
+
+static void
+Font(word size, Boolean bold)
+{
+    GrSetFont(curGs, FID_DTC_URW_SANS, MakeWWFixed(size));
+    if (bold) GrSetTextStyle(curGs, TS_BOLD, 0);
+    else GrSetTextStyle(curGs, 0, TS_BOLD);
+}
+
+static sword
+Width(const char *s)
+{
+    return (sword) GrTextWidth(curGs, s, 0);
+}
+
+/* Text rechtsbuendig an x, Text mittig um x */
+static void
+TextRight(const char *s, sword x, sword y)
+{
+    GrDrawText(curGs, x - Width(s), y, s, 0);
+}
+static void
+TextCenter(const char *s, sword x, sword y)
+{
+    GrDrawText(curGs, x - Width(s) / 2, y, s, 0);
+}
+
+/* Text ab x, hoechstens w breit; was nicht passt, endet mit "..." */
+static void
+TextFit(const char *s, sword x, sword y, sword w)
+{
+    word  n = strlen(s);
+    sword dots;
+
+    if (!n || w < 4) return;
+    if (Width(s) <= w) {
+        GrDrawText(curGs, x, y, s, 0);
+        return;
+    }
+    dots = Width("\311");
+    while (n > 1 && (sword) GrTextWidth(curGs, s, n) + dots > w) n--;
+    GrDrawText(curGs, x, y, s, n);
+    GrDrawText(curGs, x + (sword) GrTextWidth(curGs, s, n), y, "\311", 0);
+}
+
+/* Zeilenhoehe zur Schriftgroesse */
+static sword
+LineH(word size)
+{
+    return (sword) (size + size / 5 + 1);
+}
+
+/***********************************************************************
+ *              Wrap
+ ***********************************************************************
+ * ZWECK:       Text mit Zeilenumbruch an Wortgrenzen zeichnen. Die Schrift
+ *              muss schon eingestellt sein.
+ * PARAMETER:   s     Text
+ *              x, y  linke obere Ecke
+ *              w     Breite
+ *              lh    Zeilenhoehe
+ *              max   hoechstens so viele Zeilen; der Rest wird mit "..."
+ *                    abgeschnitten
+ * RUECKGABE:   Zahl der Zeilen
+ ***********************************************************************/
+static word
+Wrap(const char *s, sword x, sword y, sword w, sword lh, word max)
+{
+    word start = 0, end = 0, i = 0, lines = 0;      /* Zeile = s[start..end) */
+
+    while (lines < max) {
+        while (s[i] == ' ') i++;
+        while (s[i] && s[i] != ' ') i++;            /* hinter das naechste Wort */
+        if (end > start && (sword) GrTextWidth(curGs, s + start, i - start) > w) {
+            if (lines + 1 == max) break;            /* letzte Zeile: Rest kuerzen */
+            GrDrawText(curGs, x, y, s + start, end - start);
+            y += lh;
+            lines++;
+            start = end;
+            while (s[start] == ' ') start++;
+        }
+        end = i;
+        if (!s[i]) break;
+    }
+    if (lines < max && s[start]) {
+        TextFit(s + start, x, y, w);
+        lines++;
+    }
+    return lines;
+}
+
+/* ---------- Aufteilung der Tabelle ---------- */
+
+/***********************************************************************
+ *              LayoutTable
+ ***********************************************************************
+ * ZWECK:       Spalten, Zeilen und Schriftgroessen fuer tb ausrechnen.
+ *              Vorher muessen Rechteck, week und times gesetzt sein.
+ * VORGEHEN:    Grosse Pausen (ab 10 Minuten) bekommen einen schmalen
+ *              Zwischenraum, der Rest wird gleichmaessig verteilt.
+ ***********************************************************************/
+static void
+LayoutTable(void)
+{
+    word  i, gaps = 0;
+    sword gap = tb.h / 90 + 2, top, avail;
+
+    for (i = 1; i < sPlan.nLess; i++) {
+        if (sPlan.from[i] >= sPlan.to[i - 1] + 10) gaps++;
+    }
+    tb.headH = tb.h / 24 + 6;
+    if (tb.headH < 14) tb.headH = 14;
+    if (tb.headH > 24) tb.headH = 24;
+    tb.dayH = tb.week ? (tb.headH < 18 ? 16 : 18) : 0;
+    top = tb.y + tb.headH + tb.dayH;
+    avail = tb.y + tb.h - top - gaps * gap;
+    tb.rowH = avail / (sword) sPlan.nLess;
+    for (i = 0, gaps = 0; i < sPlan.nLess; i++) {
+        if (i && sPlan.from[i] >= sPlan.to[i - 1] + 10) gaps++;
+        tb.rowY[i] = top + (sword) ((sdword) avail * i / sPlan.nLess) + gaps * gap;
+    }
+
+    /* Schrift: im Plan so gross wie moeglich, in der Woche kleiner, damit
+     * Platz fuer die Eintraege bleibt */
+    tb.big = tb.rowH / 3;
+    if (tb.week && tb.big > 11) tb.big = 11;
+    if (tb.big > 16) tb.big = 16;
+    if (tb.big < 11) tb.big = 11;               /* kleiner wird fett unleserlich */
+    tb.small = tb.big * 3 / 4;
+    if (tb.small < 9) tb.small = 9;
+    /* Eintraege am Schirm besser lesbar, sobald die Zeilen hoch genug sind */
+    if (!sPrinting && tb.week && tb.rowH >= 44) tb.small = 11;
+    if (sPrinting && tb.w < PAGE_W / 2) {       /* kleine Plaene */
+        tb.big = 9;
+        tb.small = 7;
+    }
+    tb.timeW = tb.times ? tb.small * 7 : tb.small * 3;
+}
+
+/* linke Kante einer Spalte; d = nDays: rechte Kante der Tabelle */
+static sword
+ColX(word d)
+{
+    return tb.x + tb.timeW +
+           (sword) ((sdword) (tb.w - tb.timeW) * d / sPlan.nDays);
+}
+
+/* Rechteck eines Feldes; less = ALL_DAY: Zeile "Ganzer Tag" */
+static void
+CellRect(word d, word less, sword *x1, sword *y1, sword *x2, sword *y2)
+{
+    *x1 = ColX(d);
+    *x2 = ColX(d + 1);
+    if (less == ALL_DAY) {
+        *y1 = tb.y + tb.headH;
+        *y2 = *y1 + tb.dayH;
+    } else {
+        *y1 = tb.rowY[less];
+        *y2 = *y1 + tb.rowH;
+    }
+}
+
+/***********************************************************************
+ *              HitTable
+ ***********************************************************************
+ * ZWECK:       Feld unter der Maus bestimmen.
+ * RUECKGABE:   TRUE, wenn eins getroffen ist; dann in day und less
+ ***********************************************************************/
+static Boolean
+HitTable(sword x, sword y, word *day, word *less)
+{
+    word  d, l, i;
+    sword x1, y1, x2, y2;
+
+    for (d = 0; d < sPlan.nDays; d++) {
+        for (i = 0; i <= sPlan.nLess; i++) {
+            l = i < sPlan.nLess ? i : ALL_DAY;
+            if (l == ALL_DAY && !tb.week) continue;
+            CellRect(d, l, &x1, &y1, &x2, &y2);
+            if (x >= x1 && x < x2 && y >= y1 && y < y2) {
+                *day = d;
+                *less = l;
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+/* ---------- Felder zeichnen ---------- */
+
+/* Name eines Fachs, der in w passt: ganz, sonst Kuerzel */
+static const char *
+NameFor(const SSubject *s, sword w)
+{
+    if (Width(s->name) <= w || !s->abbr[0]) return s->name;
+    return s->abbr;
+}
+
+/* faellt der Unterricht aus? Eintrag fuer die Stunde oder den ganzen Tag */
+static Boolean
+IsCancelled(word date, word less)
+{
+    static SEntry e;
+    word n, count;
+
+    for (;;) {
+        n = FindEntries(date, (byte) less, &count);
+        while (count--) {
+            GetEntry(n++, &e);
+            if (e.kind == K_CANCEL) return TRUE;
+        }
+        if (less == ALL_DAY) return FALSE;
+        less = ALL_DAY;
+    }
+}
+
+/***********************************************************************
+ *              DrawEntries
+ ***********************************************************************
+ * ZWECK:       Eintraege einer Stunde in ein Feld schreiben: farbiges
+ *              Quadrat fuer die Art, dahinter der Text. Erledigtes ist grau
+ *              und durchgestrichen.
+ * PARAMETER:   date, less      Tag und Stunde
+ *              x, y, x2, y2    freier Platz im Feld
+ ***********************************************************************/
+static void
+DrawEntries(word date, word less, sword x, sword y, sword x2, sword y2)
+{
+    static SEntry e;
+    static char   t[TEXT_LEN];
+    word  n, count, max;
+    sword lh = LineH(tb.small), q = tb.small / 2 + 1;
+
+    n = FindEntries(date, (byte) less, &count);
+    Font(tb.small, FALSE);
+    while (count--) {
+        max = y + lh <= y2 + 1 ? (y2 + 1 - y) / lh : 0;
+        if (!max) return;
+        GetEntry(n++, &e);
+        /* fuer jeden weiteren Eintrag eine Zeile freihalten */
+        if (max > count + 1) max -= count;
+        else max = 1;
+        strcpy(t, e.text);
+        if (!t[0]) AddField(t, e.kind == K_CANCEL ? STR(@StrFaellt) : STR(@StrArten),
+                            e.kind == K_CANCEL ? 0 : e.kind);
+        Fill(&kindCol[e.kind], x, y + (lh - q) / 2, x + q, y + (lh - q) / 2 + q);
+        if (e.done) {
+            PText(&cGray);
+            GrSetTextStyle(curGs, TS_STRIKE_THRU, 0);
+        } else {
+            PText(e.kind == K_TEST ? &cRed : &cBlack);
+        }
+        y += Wrap(t, x + q + 3, y, x2 - x - q - 3, lh, max) * lh;
+        GrSetTextStyle(curGs, 0, TS_STRIKE_THRU);
+    }
+}
+
+/***********************************************************************
+ *              DrawCell
+ ***********************************************************************
+ * ZWECK:       Ein Feld der Tabelle zeichnen.
+ * PARAMETER:   d     Tag ab 0
+ *              less  Stunde ab 0 oder ALL_DAY
+ *              sel   TRUE: als gewaehlt umranden
+ ***********************************************************************/
+static void
+DrawCell(word d, word less, Boolean sel)
+{
+    static char t[NAME_LEN + ROOM_LEN];
+    const SCell    *c = NULL;
+    const SSubject *s = NULL;
+    const char     *room = "";
+    Boolean off = FALSE;
+    sword   x1, y1, x2, y2, x, y, w, rw = 0;
+    word    date = tb.monday + d;
+
+    CellRect(d, less, &x1, &y1, &x2, &y2);
+    if (less != ALL_DAY) {
+        c = &sPlan.cell[tb.ab][d][less];
+        if (ValidSubj(c->subj)) s = &sPlan.subj[c->subj];
+        room = CellRoom(c);
+    }
+    if (tb.week && !tb.blank) off = IsCancelled(date, less);
+
+    /* Grund, Farbstreifen, Rahmen; zum Ausfuellen bleibt der Grund weiss */
+    Fill(off ? &cOff : (s && sColor && !tb.blank) ? &sColors[s->color][1] :
+         less == ALL_DAY ? &cTime : &cWhite, x1, y1, x2, y2);
+    if (s && sColor && !off) Fill(&sColors[s->color][0], x1, y1, x1 + 4, y2);
+    PLine(&cGrid);
+    GrDrawRect(curGs, x1, y1, x2, y2);
+
+    x = x1 + 7;
+    w = x2 - 3 - x;
+    y = y1 + 2;
+    if (s) {
+        PText(off ? &cGray : &cBlack);
+        if (!tb.week && (s->who[0] || room[0]) &&
+            tb.rowH >= LineH(tb.big) + LineH(tb.small) + 2) {
+            /* zwei Zeilen: Fach, darunter Lehrer/Klasse und Raum */
+            y = y1 + (tb.rowH - LineH(tb.big) - LineH(tb.small)) / 2;
+            Font(tb.big, TRUE);
+            TextFit(NameFor(s, w), x, y, w);
+            y += LineH(tb.big);
+            Font(tb.small, FALSE);
+            if (room[0]) {
+                rw = Width(room) + 6;
+                TextRight(room, x2 - 4, y);
+            }
+            TextFit(s->who, x, y, w - rw);
+        } else {
+            /* eine Zeile: Fach, rechts der Raum (Lehrer: die Klasse) */
+            if (!tb.week) y = y1 + (tb.rowH - LineH(tb.big)) / 2;
+            t[0] = 0;
+            if (sPlan.role == ROLE_TEACHER) strcat(t, s->who);
+            if (t[0] && room[0]) strcat(t, " ");
+            strcat(t, room);
+            Font(tb.small, FALSE);
+            if (t[0] && Width(t) < w * 2 / 3) {
+                rw = Width(t) + 5;
+                TextRight(t, x2 - 4, y + (tb.big - tb.small));
+            }
+            Font(tb.big, TRUE);
+            TextFit(NameFor(s, w - rw), x, y, w - rw);
+            y += LineH(tb.big);
+        }
+    }
+    if (tb.week && !tb.blank) DrawEntries(date, less, x, y, x2 - 3, y2);
+    if (tb.blank && less != ALL_DAY) {          /* Schreiblinien */
+        for (y += 13; y < y2 - 3; y += 15) GrDrawHLine(curGs, x, y, x2 - 6);
+    }
+    if (sel) {
+        PLine(&cHead);
+        GrDrawRect(curGs, x1 + 1, y1 + 1, x2 - 1, y2 - 1);
+        GrDrawRect(curGs, x1 + 2, y1 + 2, x2 - 2, y2 - 2);
+    }
+}
+
+/***********************************************************************
+ *              DrawTable
+ ***********************************************************************
+ * ZWECK:       Die ganze Tabelle tb zeichnen.
+ * PARAMETER:   day, less  gewaehltes Feld; day >= nDays: keins
+ ***********************************************************************/
+static void
+DrawTable(word day, word less)
+{
+    static char t[40];
+    word  d, l;
+    sword x1, x2, y1, y2, y;
+
+    LayoutTable();
+
+    /* Zwischenraeume der grossen Pausen */
+    Fill(&cGrid, tb.x, tb.rowY[0], tb.x + tb.w,
+         tb.rowY[sPlan.nLess - 1] + tb.rowH);
+    if (!sPrinting) {
+        Fill(&cWhite, tb.x, tb.rowY[sPlan.nLess - 1] + tb.rowH,
+             tb.x + tb.w, tb.y + tb.h);
+    }
+
+    /* Kopfzeile: Zeit, Tage, in der Woche mit Datum */
+    y1 = tb.y;
+    y2 = tb.y + tb.headH;
+    y = y1 + (tb.headH - LineH(tb.big)) / 2;
+    PLine(&cGrid);
+    Fill(&cDays, tb.x, y1, ColX(0), y2);
+    GrDrawRect(curGs, tb.x, y1, ColX(0), y2);
+    if (tb.times) {
+        Font(tb.small, FALSE);
+        PText(&cGray);
+        TextCenter(STR(@StrZeit), tb.x + tb.timeW / 2, y + 1);
+    }
+    PText(&cBlack);
+    for (d = 0; d < sPlan.nDays; d++) {
+        x1 = ColX(d);
+        x2 = ColX(d + 1);
+        Fill(tb.week && !sPrinting && tb.monday + d == sToday ? &cToday : &cDays,
+             x1, y1, x2, y2);
+        GrDrawRect(curGs, x1, y1, x2, y2);
+        Font(tb.big, TRUE);
+        t[0] = 0;
+        AddField(t, STR(@StrTage), d);
+        if (tb.week) {
+            strcat(t, " ");
+            AddDate(t, tb.monday + d, FALSE);
+        }
+        if (Width(t) > x2 - x1 - 4) {           /* zu schmal: Mo, Di ... */
+            t[0] = 0;
+            AddField(t, STR(@StrTg), d);
+            if (tb.week) {
+                strcat(t, " ");
+                AddDate(t, tb.monday + d, FALSE);
+            }
+        }
+        TextCenter(t, (x1 + x2) / 2, y);
+    }
+
+    /* Zeitspalte */
+    if (tb.week) {
+        Fill(&cTime, tb.x, y2, ColX(0), y2 + tb.dayH);
+        GrDrawRect(curGs, tb.x, y2, ColX(0), y2 + tb.dayH);
+        Font(tb.small, FALSE);
+        PText(&cGray);
+        TextFit(STR(@StrGanzer), tb.x + 4, y2 + 3, tb.timeW - 6);
+    }
+    for (l = 0; l < sPlan.nLess; l++) {
+        y1 = tb.rowY[l];
+        y2 = y1 + tb.rowH;
+        Fill(&cTime, tb.x, y1, ColX(0), y2);
+        GrDrawRect(curGs, tb.x, y1, ColX(0), y2);
+        t[0] = 0;
+        AddNum(t, l + 1, FALSE);
+        Font(tb.big, TRUE);
+        PText(&cBlack);
+        if (tb.times && tb.rowH >= LineH(tb.big) + LineH(tb.small)) {
+            y = y1 + (tb.rowH - LineH(tb.big) - LineH(tb.small)) / 2;
+            TextCenter(t, tb.x + tb.timeW / 2, y);
+            y += LineH(tb.big);
+            t[0] = 0;
+            AddTime(t, sPlan.from[l]);
+            strcat(t, "\320");
+            AddTime(t, sPlan.to[l]);
+            Font(tb.small, FALSE);
+            PText(&cGray);
+            TextCenter(t, tb.x + tb.timeW / 2, y);
+        } else if (tb.times) {                  /* eine Zeile: 1  8:00 */
+            y = y1 + (tb.rowH - LineH(tb.big)) / 2;
+            GrDrawText(curGs, tb.x + 4, y, t, 0);
+            t[0] = 0;
+            AddTime(t, sPlan.from[l]);
+            Font(tb.small, FALSE);
+            PText(&cGray);
+            TextRight(t, tb.x + tb.timeW - 4, y);
+        } else {
+            TextCenter(t, tb.x + tb.timeW / 2, y1 + (tb.rowH - LineH(tb.big)) / 2);
+        }
+    }
+
+    /* Felder; das gewaehlte zuletzt, damit sein Rahmen oben liegt */
+    for (d = 0; d < sPlan.nDays; d++) {
+        if (tb.week) DrawCell(d, ALL_DAY, FALSE);
+        for (l = 0; l < sPlan.nLess; l++) DrawCell(d, l, FALSE);
+    }
+    if (day < sPlan.nDays) DrawCell(day, less, TRUE);
+}
+
+/* ---------- Aufgabenliste ---------- */
+
+/* Spalten in Tausendstel der Breite: Haken, Datum, Stunde, Fach, Art, Text */
+static const word listCol[7] = { 0, 34, 190, 262, 414, 584, 1000 };
+
+static sword
+ListX(sword x, sword w, word i)
+{
+    return x + (sword) ((sdword) w * listCol[i] / 1000);
+}
+
+/* Kopfzeile der Liste */
+static void
+DrawListHead(sword x, sword y, sword w, sword h, word size)
+{
+    static char t[20];
+    word i;
+
+    Fill(&cDays, x, y, x + w, y + h);
+    Font(size, TRUE);
+    PText(&cBlack);
+    for (i = 1; i < 6; i++) {
+        t[0] = 0;
+        AddField(t, STR(@StrSpalten), i);
+        GrDrawText(curGs, ListX(x, w, i) + 4, y + (h - LineH(size)) / 2, t, 0);
+    }
+}
+
+/***********************************************************************
+ *              DrawListRow
+ ***********************************************************************
+ * ZWECK:       Eine Zeile der Aufgabenliste zeichnen.
+ * PARAMETER:   n           Nummer des Eintrags
+ *              x, y, w, h  Rechteck
+ *              size        Schriftgroesse
+ *              sel         gewaehlt: farbiger Grund
+ ***********************************************************************/
+static void
+DrawListRow(word n, sword x, sword y, sword w, sword h, word size, Boolean sel)
+{
+    static SEntry e;
+    static char   t[TEXT_LEN];
+    sword q = size, ty = y + (h - LineH(size)) / 2, by = y + (h - q) / 2;
+
+    GetEntry(n, &e);
+    Fill(sel ? &cSel : &cWhite, x, y, x + w, y + h);
+    PLine(&cGrid);
+    GrDrawHLine(curGs, x, y + h - 1, x + w);
+
+    /* Kaestchen, erledigt mit Haken */
+    PLine(&cBlack);
+    GrDrawRect(curGs, x + 6, by, x + 6 + q, by + q);
+    if (e.done) {
+        GrDrawLine(curGs, x + 8, by + q / 2, x + 6 + q / 2, by + q - 2);
+        GrDrawLine(curGs, x + 6 + q / 2, by + q - 2, x + 4 + q, by + 2);
+    }
+
+    Font(size, FALSE);
+    PText(e.done ? &cGray : e.date < sToday && e.kind == K_HOMEWORK ? &cRed : &cBlack);
+    t[0] = 0;
+    AddField(t, STR(@StrTg), WeekDay(e.date));
+    strcat(t, " ");
+    AddDate(t, e.date, TRUE);
+    TextFit(t, ListX(x, w, 1) + 4, ty, ListX(x, w, 2) - ListX(x, w, 1) - 6);
+    if (e.less != ALL_DAY) {
+        t[0] = 0;
+        AddNum(t, e.less + 1, FALSE);
+        strcat(t, ".");
+        GrDrawText(curGs, ListX(x, w, 2) + 4, ty, t, 0);
+    }
+    if (ValidSubj(e.subj)) {
+        SSubject *s = &sPlan.subj[e.subj];
+
+        t[0] = 0;
+        strcat(t, s->name);
+        if (sPlan.role == ROLE_TEACHER && s->who[0]) {
+            strcat(t, " ");
+            strcat(t, s->who);
+        }
+        TextFit(t, ListX(x, w, 3) + 4, ty, ListX(x, w, 4) - ListX(x, w, 3) - 6);
+    }
+    Fill(&kindCol[e.kind], ListX(x, w, 4) + 4, y + h / 2 - 3,
+         ListX(x, w, 4) + 10, y + h / 2 + 3);
+    t[0] = 0;
+    AddField(t, STR(@StrArten), e.kind);
+    TextFit(t, ListX(x, w, 4) + 14, ty, ListX(x, w, 5) - ListX(x, w, 4) - 16);
+    TextFit(e.text, ListX(x, w, 5) + 4, ty, x + w - ListX(x, w, 5) - 6);
+}
+
+#pragma code_seg()

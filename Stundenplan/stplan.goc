@@ -1,0 +1,725 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     stplan.goc  -  Hauptdatei: Typen, Klassen, Fenster,
+ *                            globaler Zustand, Nachrichten
+ *
+ *  Stundenplan und Wochenplaner fuer Schueler und Lehrer:
+ *    - Stundenplan mit farbigen Faechern, auf Wunsch fuer A- und B-Woche
+ *    - Kalenderwoche mit Hausaufgaben, Arbeiten, Unterrichtsthemen,
+ *      Terminen und Ausfall
+ *    - Aufgabenliste zum Abhaken
+ *    - Drucken auf A4 quer, auch als vier kleine Plaene zum Ausschneiden
+ *
+ *  SPDX-License-Identifier: Apache-2.0
+ *  2026 (c) Johannes Moeller, Syhra
+ *
+ ***********************************************************************/
+
+/* So liest sich das Programm:
+ *   stplan.goc    diese Datei: Typen, Klassen, Fenster, globaler Zustand,
+ *                 ganz unten die Nachrichten (@method)
+ *   smenue.goh    Menues und Druckdialog
+ *   sdialog.goh   die Dialoge (Plan einrichten, Zeiten, Faecher ...)
+ *   sdaten.goh    Daten: Datum, Faecher, Eintraege, Dokumentdatei
+ *   sbild.goh     Farben, Schrift und die Tabelle zeichnen
+ *   sseite.goh    die drei Ansichten am Bildschirm
+ *   sdruck.goh    die Druckseiten
+ *   sablauf.goh   Ablauf: Maus, Tastatur, Befehle
+ *   sfenster.goh  Dialoge fuellen und auslesen
+ *   sicon.goh, slogo.goh   Programmsymbol und Logo
+ *
+ * Ablauf: Alles laeuft im Prozess. Er ist der Inhalt der Ansicht SView
+ * (Maus, Tastatur, Neuzeichnen), Ausgabe der Dokumentgruppe (Datei
+ * geoeffnet, geschlossen ...), Ziel aller Menuepunkte und des
+ * PrintControl. Die Dialoge laufen im UI-Thread; der Prozess fragt ihre
+ * Felder mit @call ab.
+ *
+ * Dokument: Im Kopfblock (Map-Block) der Datei steht ein SPlan, also der
+ * ganze Stundenplan mit Faechern und Zeiten. Die Eintraege der
+ * Kalenderwochen stehen in einem Huge Array, nach Datum sortiert. Vom
+ * Kopfblock haelt das Programm eine Kopie (sPlan); SavePlan() schreibt sie
+ * nach jeder Aenderung zurueck.
+ *
+ * Umlaute im GEOS-Zeichensatz als Oktalzahl: \212 = ae, \232 = oe,
+ * \237 = ue, \200 \205 \206 = Ae Oe Ue, \247 = ss.
+ */
+
+@include <stdapp.goh>
+@include <spool.goh>
+@include <Objects/gDocCtrl.goh>
+@include <Objects/helpCC.goh>
+#include <print.h>
+#include <input.h>
+#include <initfile.h>
+#include <vm.h>
+#include <hugearr.h>
+#include <timedate.h>
+#include <localize.h>
+#include <uDialog.h>
+#include <token.h>
+#include <Ansi/string.h>
+
+/***********************************************************************
+ *              Konstanten
+ ***********************************************************************/
+
+#define HELP_FILE    "Stundenplan Hilfe"    /* USERDATA\HELP */
+#define INI_CAT      "Stundenplan"          /* Abschnitt in GEOS.INI */
+#define MANUF_ID     16506                  /* Hersteller-ID */
+#define DOC_TOKEN    "STPD"                 /* Kennung der Stundenplaene */
+#define PROTO_MAJOR  1                      /* Fassung des Dokumentformats */
+#define PROTO_MINOR  0
+
+/* Groessen des Dokuments. NICHT aendern: SPlan steht so in der Datei. */
+#define MAX_DAYS     6                      /* Montag bis Samstag */
+#define MAX_LESS     12                     /* Stunden am Tag */
+#define MAX_SUBJ     28                     /* Faecher */
+#define NUM_WEEKS    2                      /* Woche A und B */
+
+#define MAX_ENTRY    1000                   /* Eintraege im Dokument */
+#define NO_SUBJ      0xff                   /* Stunde ist frei */
+#define ALL_DAY      0xff                   /* Eintrag gilt den ganzen Tag */
+
+/* Feldlaengen mit Nullbyte */
+#define NAME_LEN     24
+#define ABBR_LEN     6
+#define WHO_LEN      20
+#define ROOM_LEN     10
+#define TITLE_LEN    32
+#define YEAR_LEN     16
+#define TEXT_LEN     82
+
+/* Wem der Plan gehoert: entscheidet, ob beim Fach der Lehrer oder die
+ * Klasse steht */
+#define ROLE_PUPIL   0
+#define ROLE_TEACHER 1
+
+/* Arten von Eintraegen; zugleich Feldnummer in StrArten */
+#define K_HOMEWORK   0                      /* Hausaufgabe */
+#define K_TEST       1                      /* Arbeit, Test */
+#define K_TOPIC      2                      /* Unterrichtsthema */
+#define K_DATE       3                      /* Termin, Notiz */
+#define K_CANCEL     4                      /* Unterricht faellt aus */
+#define NUM_KINDS    5
+
+/* Ansichten */
+#define V_PLAN       0                      /* Stundenplan */
+#define V_WEEK       1                      /* Kalenderwoche */
+#define V_LIST       2                      /* Aufgabenliste */
+
+/* Werkzeug in der Fachleiste: ein Fach (Nummer) oder eins von diesen */
+#define TOOL_SELECT  0xfe                   /* nur auswaehlen */
+#define TOOL_ERASE   0xff                   /* Stunde leeren */
+
+/* Aufgabenliste */
+#define LIST_OPEN    0                      /* nur Offenes */
+#define LIST_ALL     1                      /* alle Eintraege */
+
+/* Was gedruckt wird (Auswahl im Druckdialog) */
+#define PRT_PLAN     0                      /* Stundenplan, eine Seite je Woche */
+#define PRT_WEEK     1                      /* angezeigte Kalenderwoche */
+#define PRT_BLANK    2                      /* dieselbe mit Schreiblinien */
+#define PRT_LIST     3                      /* Aufgabenliste */
+#define PRT_SMALL    4                      /* vier kleine Plaene */
+#define PRO_COLOR    1                      /* Kaestchen: farbig */
+#define PRO_TIMES    2                      /* Kaestchen: mit Uhrzeiten */
+
+/* Druckblatt A4 quer in Punkt (1/72 Zoll) */
+#define PAGE_W       842
+#define PAGE_H       595
+#define PAGE_MARGIN  18                     /* so viel laesst der Drucker frei */
+
+/* Anzeige in Bildpunkten */
+#define HDR_H        26                     /* Kopfleiste */
+#define PAL_W        122                    /* Fachleiste links */
+#define VIEW_W       612                    /* Startgroesse, passt auf VGA */
+#define VIEW_H       340
+#define MIN_VIEW_W   540
+#define MIN_VIEW_H   280
+
+/***********************************************************************
+ *              Typen
+ ***********************************************************************/
+
+/* ein Fach; freier Platz: name ist leer. Die Nummer eines Fachs bleibt
+ * immer gleich, denn Stunden und Eintraege verweisen darauf. */
+typedef struct {
+    char name[NAME_LEN];
+    char abbr[ABBR_LEN];                    /* Kuerzel fuer schmale Felder */
+    char who[WHO_LEN];                      /* Lehrer oder Klasse */
+    char room[ROOM_LEN];
+    byte color;                             /* Nummer in sColors */
+    byte spare[3];
+} SSubject;
+
+/* eine Stunde im Plan */
+typedef struct {
+    byte subj;                              /* Fach oder NO_SUBJ */
+    char room[ROOM_LEN];                    /* anderer Raum, leer = wie Fach */
+    byte spare;
+} SCell;
+
+/* der ganze Stundenplan: Kopfblock der Dokumentdatei */
+typedef struct {
+    word role;                              /* ROLE_... */
+    word nDays;                             /* 5 oder 6 */
+    word nLess;                             /* 1 bis MAX_LESS */
+    word abOn;                              /* TRUE: Woche A und B */
+    word abShift;                           /* 0/1: welche Kalenderwoche A ist */
+    char title[TITLE_LEN];
+    char owner[TITLE_LEN];                  /* Klasse oder Name */
+    char year[YEAR_LEN];                    /* Schuljahr */
+    word from[MAX_LESS];                    /* Beginn, Minuten seit 0 Uhr */
+    word to[MAX_LESS];                      /* Ende */
+    SSubject subj[MAX_SUBJ];
+    SCell cell[NUM_WEEKS][MAX_DAYS][MAX_LESS];
+    VMBlockHandle entries;                  /* Huge Array mit SEntry */
+    byte spare[32];
+} SPlan;
+
+/* ein Eintrag in einer Kalenderwoche */
+typedef struct {
+    word date;                              /* Tage seit 1.1.1980 */
+    byte less;                              /* Stunde ab 0 oder ALL_DAY */
+    byte kind;                              /* K_... */
+    byte done;                              /* erledigt */
+    byte subj;                              /* Fach oder NO_SUBJ */
+    char text[TEXT_LEN];
+} SEntry;
+
+/***********************************************************************
+ *              Klassen
+ ***********************************************************************/
+
+@class SProcessClass, GenProcessClass;
+    /* Ansicht */
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_SET_VIEW;
+    @message void MSG_SP_PREV();                /* vorige Woche */
+    @message void MSG_SP_TODAY();
+    @message void MSG_SP_NEXT();                /* naechste Woche */
+    @message void MSG_SP_SWAP_AB();             /* Woche A oder B zeigen */
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_SET_FILTER;
+    /* Bearbeiten */
+    @message void MSG_SP_UNDO();
+    @message void MSG_SP_CUT();
+    @message void MSG_SP_COPY();
+    @message void MSG_SP_PASTE();
+    @message void MSG_SP_DELETE();
+    @message void MSG_SP_EDIT();                /* Stunde bzw. Eintrag */
+    @message void MSG_SP_COPY_AB();             /* gezeigte Woche in die andere */
+    @message void MSG_SP_CLEAR();               /* gezeigte Woche leeren */
+    @message void MSG_SP_CLEAN_UP();            /* alte Eintraege loeschen */
+    /* Dialog "Plan einrichten" */
+    @message void MSG_SP_SETUP_OPEN();
+    @message void MSG_SP_SETUP_APPLY();
+    /* Dialog "Stundenzeiten" */
+    @message void MSG_SP_TIME_OPEN();
+    @message void MSG_SP_TIME_CALC();
+    @message void MSG_SP_TIME_APPLY();
+    @message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_SP_TIME_QUERY;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_TIME_SELECT;
+    /* Dialog "Faecher" */
+    @message void MSG_SP_SUBJ_OPEN();
+    @message void MSG_SP_SUBJ_NEW();
+    @message void MSG_SP_SUBJ_DELETE();
+    @message void MSG_SP_SUBJ_APPLY();
+    @message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_SP_SUBJ_QUERY;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_SUBJ_SELECT;
+    /* Dialog "Stunde bearbeiten" */
+    @message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_SP_CELL_QUERY;
+    @message void MSG_SP_CELL_APPLY();
+    /* Dialog "Eintrag" */
+    @message (GEN_DYNAMIC_LIST_QUERY_MSG) MSG_SP_ENTRY_QUERY;
+    @message (GEN_ITEM_GROUP_APPLY_MSG) MSG_SP_ENTRY_SELECT;
+    @message void MSG_SP_ENTRY_NEXT();          /* zur naechsten Stunde */
+    @message void MSG_SP_ENTRY_APPLY();
+    @message void MSG_SP_ENTRY_DELETE();
+@endc;
+
+/* neverSaved: Der Prozess-Zustand wird nicht in eine Datei gesichert */
+@classdecl SProcessClass, neverSaved;
+
+/***********************************************************************
+ *              Programm, Symbol, Texte
+ ***********************************************************************/
+
+@start AppResource;
+
+@object GenApplicationClass SApp = {
+    GI_visMoniker = list { @STextMoniker, @SLargeIconMoniker,
+                           @SSmallIconMoniker, @STinyIconMoniker,
+                           @SMiniIconMoniker };
+    GI_comp = @SPrimary;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_WINDOWS) = @SPrimary;
+    /* Die Dokumentsteuerung muss beim Start dabei sein, damit ein
+     * Doppelklick auf einen Stundenplan ihn gleich oeffnet */
+    gcnList(MANUFACTURER_ID_GEOWORKS, MGCNLT_ACTIVE_LIST) = @SDocControl;
+    gcnList(MANUFACTURER_ID_GEOWORKS, MGCNLT_APP_STARTUP) = @SDocControl;
+    gcnList(MANUFACTURER_ID_GEOWORKS, GAGCNLT_SELF_LOAD_OPTIONS) =
+        @SDocControl, @SPrintControl;
+    ATTR_GEN_INIT_FILE_CATEGORY = INI_CAT;
+    ATTR_GEN_APPLICATION_PRINT_CONTROL = @SPrintControl;
+    ATTR_GEN_HELP_FILE = HELP_FILE;
+}
+
+@visMoniker STextMoniker = "Stundenplan";
+
+@end AppResource;
+
+@start ICONRESOURCE, data;
+/* Symbole der Stundenplaene im GeoManager */
+@visMoniker SDocMonikerList = list { @SDocLargeIconMoniker,
+                                     @SDocSmallIconMoniker,
+                                     @SDocTinyIconMoniker,
+                                     @SDocMiniIconMoniker };
+@include "sicon.goh"
+@include "slogo.goh"
+@end ICONRESOURCE;
+
+/* Alle Texte der Anzeige - im ResEdit uebersetzbar. Listen sind mit "|"
+ * getrennt (siehe AddField). */
+@start StringsUI, data;
+
+@chunk char StrTage[]     = "Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
+@chunk char StrTg[]       = "Mo|Di|Mi|Do|Fr|Sa|So";
+@chunk char StrArten[]    = "Hausaufgabe|Arbeit / Test|Unterrichtsthema|Termin / Notiz|Ausfall";
+@chunk char StrZeit[]     = "Zeit";
+@chunk char StrGanzer[]   = "Ganzer Tag";
+@chunk char StrWocheAB[]  = "Woche A|Woche B";
+@chunk char StrKW[]       = "KW ";
+@chunk char StrBis[]      = " bis ";
+@chunk char StrStunde[]   = ". Stunde";
+@chunk char StrFaecher[]  = "F\212cher";
+@chunk char StrWahl[]     = "Ausw\212hlen|Radierer";
+@chunk char StrGesamt[]   = "Stunden: ";
+@chunk char StrFrei[]     = "(frei)";
+@chunk char StrFaellt[]   = "f\212llt aus";
+@chunk char StrNeu[]      = "(neuer Eintrag)";
+@chunk char StrKeinPlan[] = "Kein Stundenplan ge\232ffnet. Mit \343Datei\322 einen neuen anlegen oder \232ffnen.";
+@chunk char StrOffen[]    = "Offene Aufgaben und Termine";
+@chunk char StrAlle[]     = "Alle Eintr\212ge";
+@chunk char StrNichts[]   = "Nichts eingetragen. Neue Eintr\212ge entstehen in der Wochenansicht: Stunde w\212hlen, Eingabetaste.";
+@chunk char StrSpalten[]  = "|Datum|Stunde|Fach|Art|Text";
+@chunk char StrStand[]    = "Stand: ";
+@chunk char StrFuss[]     = "Stundenplan f\237r FreeGEOS";
+@chunk char StrTitel[]    = "Stundenplan";
+@chunk char StrNeuFach[]  = "Neues Fach";
+/* Beschriftung im Fachdialog: Schueler, Lehrer */
+@chunk char StrWer[]      = "Lehrer:|Klasse:";
+/* Meldungen */
+@chunk char StrFrageLeer[]  = "Alle Stunden der gezeigten Woche aus dem Plan nehmen? F\212cher und Eintr\212ge bleiben erhalten.";
+@chunk char StrFrageKopie[] = "Die gezeigte Woche in die andere Woche kopieren? Deren Stunden werden ersetzt.";
+@chunk char StrFrageFach[]  = "Dieses Fach l\232schen? Es verschwindet auch aus dem Stundenplan.";
+@chunk char StrFrageEintrag[] = "Diesen Eintrag l\232schen? Das l\212sst sich nicht r\237ckg\212ngig machen.";
+@chunk char StrFrageAlt[]   = "Alle Eintr\212ge l\232schen, die \212lter als vier Wochen sind? Das l\212sst sich nicht r\237ckg\212ngig machen.";
+@chunk char StrVoll[]       = "Es ist kein Platz mehr f\237r weitere Eintr\212ge. Bitte zuerst alte Eintr\212ge l\232schen (Men\237 Bearbeiten).";
+@chunk char StrFachVoll[]   = "Mehr als 28 F\212cher sind nicht m\232glich.";
+@chunk char StrZeitFehler[] = "Die Zeiten passen nicht: Jede Stunde muss nach ihrem Beginn enden, vor Mitternacht liegen und darf erst nach der vorigen beginnen.";
+@chunk char StrKeinFach[]   = "In den n\212chsten vier Wochen steht dieses Fach nicht im Plan.";
+/* Faecher eines neuen Plans: Name, Kuerzel, Farbe im Wechsel */
+@chunk char StrVorgabe[]  =
+"Deutsch|D|0|Mathematik|M|7|Englisch|E|2|Franz\232sisch|F|9|Latein|L|10|Biologie|Bio|4|Chemie|Ch|5|Physik|Ph|6|Geschichte|Ge|1|Geografie|Geo|3|Sozialkunde|Sk|8|Ethik|Eth|11|Religion|Rel|8|Kunst|Ku|9|Musik|Mu|5|Sport|Spo|3|Informatik|Inf|6|Technik|Te|10";
+
+@end StringsUI;
+
+/***********************************************************************
+ *              Hauptfenster
+ ***********************************************************************/
+
+@start Interface;
+
+/* GA_KBD_SEARCH_PATH: GEOS sucht Tastenkuerzel (GI_kbdAccelerator) nur in
+ * Zweigen, die so gekennzeichnet sind - vom Fenster bis zum Menuepunkt. */
+@object GenPrimaryClass SPrimary = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @SFileMenu, @SEditMenu, @SViewMenu, @SPlanMenu, @SView,
+              @SToolbar, @SAboutDialog, @SSetupDialog, @STimeDialog,
+              @SSubjDialog, @SCellDialog, @SEntryDialog;
+    HINT_SIZE_WINDOW_AS_DESIRED;
+    HINT_CENTER_WINDOW;
+    ATTR_GEN_HELP_CONTEXT = "TOC";
+}
+
+/* Die Ansicht waechst mit dem Fenster und rollt nicht: Der Plan wird immer
+ * auf die ganze Flaeche verteilt. Ohne Dokument ist sie gesperrt. */
+@object GenViewClass SView = {
+    GI_states = @default & ~GS_ENABLED;
+    GVI_content = process;
+    GVI_attrs = @default | GVA_FOCUSABLE | GVA_DONT_SEND_KBD_RELEASES;
+    GVI_color = { C_WHITE, 0, 0, 0 };
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_EXPAND_HEIGHT_TO_FIT_PARENT;
+    HINT_INITIAL_SIZE = { SST_PIXELS | VIEW_W, SST_PIXELS | VIEW_H, 0 };
+    HINT_MINIMUM_SIZE = { SST_PIXELS | MIN_VIEW_W, SST_PIXELS | MIN_VIEW_H, 0 };
+    HINT_DEFAULT_FOCUS;
+    HINT_DEFAULT_TARGET;
+}
+
+/* Knopfleiste; was gerade nichts bewirkt, graut UpdateButtons aus */
+@object GenInteractionClass SToolbar = {
+    GI_states = @default & ~GS_ENABLED;
+    GI_comp = @SBarView, @SBarWeek, @SBPrint;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_EXPAND_WIDTH_TO_FIT_PARENT;
+    HINT_FULL_JUSTIFY_CHILDREN_HORIZONTALLY;
+}
+@object GenItemGroupClass SBarView = {
+    GI_comp = @SBvPlan, @SBvWeek, @SBvList;
+    GIGI_selection = V_PLAN;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_SET_VIEW;
+    HINT_ITEM_GROUP_TOOLBOX_STYLE;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenItemClass SBvPlan = { GI_visMoniker = " Stundenplan "; GII_identifier = V_PLAN; }
+@object GenItemClass SBvWeek = { GI_visMoniker = " Woche ";       GII_identifier = V_WEEK; }
+@object GenItemClass SBvList = { GI_visMoniker = " Aufgaben ";    GII_identifier = V_LIST; }
+
+@object GenInteractionClass SBarWeek = {
+    GI_comp = @SBPrev, @SBToday, @SBNext;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenTriggerClass SBPrev = {
+    GI_visMoniker = "Zur\237ck";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_PREV;
+}
+@object GenTriggerClass SBToday = {
+    GI_visMoniker = "Heute";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_TODAY;
+}
+@object GenTriggerClass SBNext = {
+    GI_visMoniker = "Weiter";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_NEXT;
+}
+@object GenTriggerClass SBPrint = {
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = "Drucken ...";
+    GTI_destination = @SPrintControl;
+    GTI_actionMsg = MSG_PRINT_CONTROL_INITIATE_PRINT;
+}
+
+@end Interface;
+
+@include "smenue.goh"
+@include "sdialog.goh"
+
+/* Dokumentgruppe: legt fuer die offene Datei ein GenDocument an und meldet
+ * dem Prozess, was mit ihr geschieht (MSG_META_DOC_OUTPUT_...). */
+@start DocGroupUI, notDetachable;
+
+@object GenDocumentGroupClass SDocGroup = {
+    GDGI_untitledName = "Neuer Stundenplan";
+    GDGI_documentControl = SDocControl;
+    GDGI_output = process;
+    GDGI_protocolMajor = PROTO_MAJOR;
+    GDGI_protocolMinor = PROTO_MINOR;
+}
+
+@end DocGroupUI;
+
+/***********************************************************************
+ *              Globaler Zustand
+ ***********************************************************************/
+
+/* Dokument */
+static VMFileHandle sFile;              /* offene Datei, 0 = keine */
+static SPlan   sPlan;                   /* Kopie des Kopfblocks */
+static Boolean sNew;                    /* gerade neu angelegt */
+static MemHandle sUndo;                 /* Fassung vor dem letzten Schritt */
+static Boolean sCanUndo;
+static SCell   sClip;                   /* ausgeschnittene Stunde */
+static Boolean sHasClip;
+
+/* Anzeige */
+static word    sView = V_PLAN;          /* V_... */
+static word    sAB;                     /* gezeigte Woche im Plan: 0 = A */
+static word    sMonday;                 /* gezeigte Kalenderwoche: ihr Montag */
+static word    sToday;                  /* heute, Tage seit 1.1.1980 */
+static word    sDay;                    /* gewaehltes Feld: Tag ... */
+static word    sLess;                   /* ... und Stunde oder ALL_DAY */
+static word    sTool = TOOL_SELECT;     /* Werkzeug der Fachleiste */
+
+/* Faecher in alphabetischer Reihenfolge (BuildOrder) */
+static byte    sOrder[MAX_SUBJ];
+static word    sNumSubj;
+
+/* Aufgabenliste: Nummern im Huge Array */
+static word    sFilter = LIST_OPEN;
+static word    sList[MAX_ENTRY];
+static word    sNumList;
+static word    sListSel;                /* gewaehlte Zeile */
+static word    sListTop;                /* oberste sichtbare Zeile */
+
+/* Dialoge */
+static word    sDlgSubj;                /* Fach im Dialog "Faecher" */
+static word    sDlgFrom[MAX_LESS];      /* Zeiten im Dialog "Stundenzeiten" */
+static word    sDlgTo[MAX_LESS];
+static word    sDlgLess;                /* dort gewaehlte Stunde */
+static word    sDlgDate;                /* Dialog "Eintrag": Tag, Stunde */
+static byte    sDlgHour;
+static word    sDlgFirst, sDlgCount;    /* Eintraege dieser Stunde */
+static word    sDlgItem;                /* gewaehlter, sDlgCount = neuer */
+
+/* Zeichnen */
+static WindowHandle sWin;               /* Fenster der Ansicht, 0 = zu */
+static GStateHandle curGs;
+static word    sW = VIEW_W, sH = VIEW_H;
+static Boolean sRgb;                    /* mindestens 256 Farben */
+static Boolean sColor = TRUE;           /* Faecher farbig */
+static Boolean sPrinting;               /* gezeichnet wird fuer den Drucker */
+
+/* Text aus StringsUI; der Block ist waehrend der Laufzeit gesperrt, siehe
+ * MSG_GEN_PROCESS_OPEN_APPLICATION */
+#define STR(o)       ((char *) LMemDeref(o))
+
+@include "sdaten.goh"
+@include "sbild.goh"
+@include "sseite.goh"
+@include "sdruck.goh"
+@include "sablauf.goh"
+@include "sfenster.goh"
+
+/***********************************************************************
+ *              Prozess: Start und Ende
+ ***********************************************************************/
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_OPEN_APPLICATION (SProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmstart: Texte sperren, Farbtiefe feststellen, Datum
+ *              holen, Symbol der Dokumente anmelden.
+ * AUFGERUFEN:  System beim Programmstart
+ * PARAMETER:   attachFlags, launchBlock, extraState (nicht benutzt)
+ ***********************************************************************/
+@method SProcessClass, MSG_GEN_PROCESS_OPEN_APPLICATION
+{
+    DisplayScheme ds;
+    byte          dc;
+
+    MemLock(OptrToHandle(@StrTage));
+    sUndo = MemAlloc(sizeof(SPlan), HF_SWAPABLE, HAF_ZERO_INIT);
+    sToday = Today();
+    sMonday = ShowMonday(sToday);
+
+    @call SApp::MSG_GEN_APPLICATION_GET_DISPLAY_SCHEME(&ds);
+    dc = (ds.DS_displayType & DT_DISP_CLASS) >> DT_DISP_CLASS_OFFSET;
+    sRgb = (dc == DC_COLOR_8 || dc == DC_CF_RGB);
+    RegisterDocToken();
+
+    @callsuper();
+}
+
+/***********************************************************************
+ *              MSG_GEN_PROCESS_CLOSE_APPLICATION (SProcessClass)
+ ***********************************************************************
+ * ZWECK:       Programmende: Bloecke freigeben.
+ * RUECKGABE:   MemHandle der Oberklasse
+ ***********************************************************************/
+@method SProcessClass, MSG_GEN_PROCESS_CLOSE_APPLICATION
+{
+    MemHandle mh = @callsuper();
+
+    MemFree(sUndo);
+    MemUnlock(OptrToHandle(@StrTage));
+    return mh;
+}
+
+/***********************************************************************
+ *              Dokument (Meldungen der Dokumentgruppe)
+ ***********************************************************************/
+
+/* Neue Datei fuellen: leerer Plan mit den ueblichen Faechern */
+@method SProcessClass, MSG_META_DOC_OUTPUT_INITIALIZE_DOCUMENT_FILE
+{
+    InitFile(file);
+    sNew = TRUE;
+    return FALSE;                               /* kein Fehler */
+}
+
+/* Datei ist offen: Plan einlesen und zeigen. Bei einem neuen Plan gleich
+ * nach Titel, Klasse usw. fragen. */
+@method SProcessClass, MSG_META_DOC_OUTPUT_ATTACH_UI_TO_DOCUMENT
+{
+    sFile = file;
+    LoadPlan();
+    sCanUndo = FALSE;
+    sToday = Today();
+    sMonday = ShowMonday(sToday);
+    sAB = WeekAB(sMonday);
+    sDay = sLess = 0;
+    sTool = TOOL_SELECT;
+    ShowView(sView);
+    if (sNew) @send process::MSG_SP_SETUP_OPEN();
+    sNew = FALSE;
+}
+
+/* Datei wird geschlossen: Dialoge zu, nichts mehr zeichnen */
+@method SProcessClass, MSG_META_DOC_OUTPUT_DETACH_UI_FROM_DOCUMENT
+{
+    CloseDialogs();
+    sFile = NullHandle;
+    sNumSubj = sNumList = 0;
+    sCanUndo = FALSE;
+    UpdateButtons();
+    Redraw();
+}
+
+/* "Speichern unter": Das Dokument steht jetzt in einer anderen Datei */
+@method SProcessClass, MSG_META_DOC_OUTPUT_SAVE_AS_COMPLETED
+{
+    sFile = file;
+    LoadPlan();
+}
+
+/***********************************************************************
+ *              Ansicht: Fenster, Maus, Tastatur
+ ***********************************************************************/
+
+@method SProcessClass, MSG_META_CONTENT_VIEW_WIN_OPENED
+{
+    sWin = viewWindow;
+    sW = viewWidth;
+    sH = viewHeight;
+}
+
+@method SProcessClass, MSG_META_CONTENT_VIEW_WIN_CLOSED
+{
+    sWin = NullHandle;
+}
+
+/* Fenstergroesse geaendert: alles neu aufteilen */
+@method SProcessClass, MSG_META_CONTENT_VIEW_SIZE_CHANGED
+{
+    sW = viewWidth;
+    sH = viewHeight;
+    Redraw();
+}
+
+/* GEOS will die Flaeche neu gezeichnet haben */
+@method SProcessClass, MSG_META_EXPOSED
+{
+    curGs = GrCreateState(win);
+    GrBeginUpdate(curGs);
+    PaintAll();
+    GrEndUpdate(curGs);
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/* Mausklick: Tastatur zur Ansicht holen, Klick auswerten */
+@method SProcessClass, MSG_META_START_SELECT
+{
+    retVal->flags = MRF_PROCESSED;
+    @send SView::MSG_META_GRAB_FOCUS_EXCL();
+    if (sFile) HandleClick(xPosition, yPosition, (inputState & BI_DOUBLE_PRESS) != 0);
+}
+
+/* Taste: erst selbst auswerten, sonst zurueck an die Ansicht. Menue-
+ * kuerzel mit Strg und Alt behandelt schon die Ansicht. */
+@method SProcessClass, MSG_META_KBD_CHAR
+{
+    if (sFile && !(flags & (CF_RELEASE | CF_STATE_KEY)) &&
+        !((flags >> 8) & (SS_LALT | SS_RALT | SS_LCTRL | SS_RCTRL))) {
+        if (HandleKey(character)) return;
+    }
+    @send SView::MSG_META_FUP_KBD_CHAR(character, flags, state);
+}
+
+/***********************************************************************
+ *              Menues und Knoepfe
+ ***********************************************************************/
+
+@method SProcessClass, MSG_SP_SET_VIEW   { ShowView(selection); }
+@method SProcessClass, MSG_SP_PREV       { GoWeek(-1); }
+@method SProcessClass, MSG_SP_TODAY      { GoWeek(0); }
+@method SProcessClass, MSG_SP_NEXT       { GoWeek(1); }
+@method SProcessClass, MSG_SP_SWAP_AB    { SwapAB(); }
+@method SProcessClass, MSG_SP_UNDO       { Undo(); }
+@method SProcessClass, MSG_SP_CUT        { CopyCell(); DeleteSel(); }
+@method SProcessClass, MSG_SP_COPY       { CopyCell(); }
+@method SProcessClass, MSG_SP_PASTE      { PasteCell(); }
+@method SProcessClass, MSG_SP_DELETE     { DeleteSel(); }
+@method SProcessClass, MSG_SP_EDIT       { EditSel(); }
+@method SProcessClass, MSG_SP_COPY_AB    { CopyAB(); }
+@method SProcessClass, MSG_SP_CLEAR      { ClearWeek(); }
+@method SProcessClass, MSG_SP_CLEAN_UP   { CleanUp(); }
+
+/* Aufgabenliste: nur Offenes oder alles */
+@method SProcessClass, MSG_SP_SET_FILTER
+{
+    sFilter = selection;
+    sListSel = sListTop = 0;
+    ShowView(V_LIST);
+}
+
+/***********************************************************************
+ *              Dialoge (Funktionen in sfenster.goh)
+ ***********************************************************************/
+
+@method SProcessClass, MSG_SP_SETUP_OPEN   { SetupOpen(); }
+@method SProcessClass, MSG_SP_SETUP_APPLY  { SetupApply(); }
+
+@method SProcessClass, MSG_SP_TIME_OPEN    { TimeOpen(); }
+@method SProcessClass, MSG_SP_TIME_CALC    { TimeCalc(); }
+@method SProcessClass, MSG_SP_TIME_APPLY   { TimeApply(); }
+@method SProcessClass, MSG_SP_TIME_QUERY   { TimeQuery(list, item); }
+@method SProcessClass, MSG_SP_TIME_SELECT  { TimeStore(); TimeSelect(selection); }
+
+@method SProcessClass, MSG_SP_SUBJ_OPEN    { SubjOpen(); }
+@method SProcessClass, MSG_SP_SUBJ_NEW     { SubjNew(); }
+@method SProcessClass, MSG_SP_SUBJ_DELETE  { SubjDelete(); }
+@method SProcessClass, MSG_SP_SUBJ_APPLY   { SubjStore(); }
+@method SProcessClass, MSG_SP_SUBJ_QUERY   { SubjQuery(list, item, 0); }
+@method SProcessClass, MSG_SP_SUBJ_SELECT  { SubjSelect(selection); }
+
+@method SProcessClass, MSG_SP_CELL_QUERY   { SubjQuery(list, item, 1); }
+@method SProcessClass, MSG_SP_CELL_APPLY   { CellApply(); }
+
+@method SProcessClass, MSG_SP_ENTRY_QUERY  { EntryQuery(list, item); }
+@method SProcessClass, MSG_SP_ENTRY_SELECT { EntrySelect(selection); }
+@method SProcessClass, MSG_SP_ENTRY_NEXT   { EntryNext(); }
+@method SProcessClass, MSG_SP_ENTRY_APPLY  { EntryApply(); }
+@method SProcessClass, MSG_SP_ENTRY_DELETE { EntryDelete(); }
+
+/***********************************************************************
+ *              Drucken
+ ***********************************************************************/
+
+/* Das PrintControl fragt nach dem Namen des Dokuments */
+@method SProcessClass, MSG_PRINT_GET_DOC_NAME
+{
+    @call printCtrlOD::MSG_PRINT_CONTROL_SET_DOC_NAME(
+        sPlan.title[0] ? sPlan.title : STR(@StrTitel));
+}
+
+/***********************************************************************
+ *              MSG_PRINT_START_PRINTING (SProcessClass)
+ ***********************************************************************
+ * ZWECK:       Drucken, was im Druckdialog gewaehlt ist.
+ * AUFGERUFEN:  SPrintControl, nachdem im Dialog "Drucken" gewaehlt wurde
+ * PARAMETER:   printCtrlOD  das PrintControl
+ *              gstate       hierhin zeichnen, 1 Einheit = 1/72 Zoll
+ * VORGEHEN:    Die Druckseiten benutzen denselben Zeichencode wie der
+ *              Bildschirm, nur mit curGs = gstate. Farben gehen immer als
+ *              RGB hinaus; Schwarzweiss-Drucker rastern sie selbst.
+ ***********************************************************************/
+@method SProcessClass, MSG_PRINT_START_PRINTING
+{
+    word    what, opts, pages;
+    Boolean rgb = sRgb;
+
+    what = @call SPrintList::MSG_GEN_ITEM_GROUP_GET_SELECTION();
+    opts = @call SPrintBool::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS();
+    curGs = gstate;
+    sRgb = sPrinting = TRUE;
+    sColor = (opts & PRO_COLOR) != 0;
+    pages = PrintPages(what);
+    @call printCtrlOD::MSG_PRINT_CONTROL_SET_TOTAL_PAGE_RANGE(1, pages);
+    PrintAll(what, (opts & PRO_TIMES) != 0);
+    curGs = NullHandle;
+    sRgb = rgb;
+    sColor = TRUE;
+    sPrinting = FALSE;
+    @call printCtrlOD::MSG_PRINT_CONTROL_PRINTING_COMPLETED();
+}

@@ -1,0 +1,536 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     sdialog.goh  -  Dialoge
+ *
+ *  Hier stehen nur die Objekte. Gefuellt und ausgelesen werden sie vom
+ *  Prozess in sfenster.goh.
+ *
+ ***********************************************************************/
+
+@start DialogUI;
+
+/* ---------- Info, wie bei Rechner, Metronom und Papierflieger ---------- */
+
+@object GenInteractionClass SAboutDialog = {
+    GI_visMoniker = "Info \237ber Stundenplan";
+    GI_comp = @SAboutLine1, @SAboutLine2, @SAboutLogoGlyph,
+              @SAboutLine4, @SAboutLine5, @SAboutOK;
+    GII_visibility = GIV_DIALOG;
+    GII_attrs = @default | GIA_MODAL | GIA_NOT_USER_INITIATABLE;
+    HINT_CENTER_CHILDREN_HORIZONTALLY;
+}
+@object GenGlyphClass SAboutLine1 = { GI_visMoniker = "Stundenplan"; }
+@object GenGlyphClass SAboutLine2 = { GI_visMoniker = "Version 1.0"; }
+@object GenGlyphClass SAboutLogoGlyph = { GI_visMoniker = list { @SAboutLogo }; }
+@object GenGlyphClass SAboutLine4 = { GI_visMoniker = "2026 \251 by M\232llerjaner"; }
+@object GenGlyphClass SAboutLine5 = { GI_visMoniker = "Johannes M\232ller, Syhra"; }
+/* VMO_CANCEL: auch Esc schliesst das Fenster */
+@object GenTriggerClass SAboutOK = {
+    GI_visMoniker = @VMO_CANCEL, "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+
+/* ---------- Plan einrichten ---------- */
+
+@object GenInteractionClass SSetupDialog = {
+    GI_visMoniker = "Plan einrichten";
+    GI_comp = @SSeRole, @SSeTexts, @SSeNums, @SSeAB, @SSeThis, @SSeOK, @SSeCancel;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+}
+@object GenItemGroupClass SSeRole = {
+    GI_visMoniker = "Der Plan ist f\237r:";
+    GI_comp = @SSeR0, @SSeR1;
+    GIGI_selection = ROLE_PUPIL;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenItemClass SSeR0 = { GI_visMoniker = "Sch\237ler (beim Fach steht der Lehrer)"; GII_identifier = ROLE_PUPIL; }
+@object GenItemClass SSeR1 = { GI_visMoniker = "Lehrer (beim Fach steht die Klasse)"; GII_identifier = ROLE_TEACHER; }
+@object GenInteractionClass SSeTexts = {
+    GI_comp = @SSeTitle, @SSeOwner, @SSeYear;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_CENTER_CHILDREN_ON_MONIKERS;
+}
+@object GenTextClass SSeTitle = {
+    GI_visMoniker = "\206berschrift:";
+    GTXI_text = "";
+    GTXI_maxLength = TITLE_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 28, 0, 0 };
+}
+@object GenTextClass SSeOwner = {
+    GI_visMoniker = "Klasse oder Name:";
+    GTXI_text = "";
+    GTXI_maxLength = TITLE_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 28, 0, 0 };
+}
+@object GenTextClass SSeYear = {
+    GI_visMoniker = "Schuljahr:";
+    GTXI_text = "";
+    GTXI_maxLength = YEAR_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 12, 0, 0 };
+}
+@object GenInteractionClass SSeNums = {
+    GI_comp = @SSeDays, @SSeLess;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenItemGroupClass SSeDays = {
+    GI_visMoniker = "Tage:";
+    GI_comp = @SSeD5, @SSeD6;
+    GIGI_selection = 5;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenItemClass SSeD5 = { GI_visMoniker = "Montag bis Freitag"; GII_identifier = 5; }
+@object GenItemClass SSeD6 = { GI_visMoniker = "bis Samstag"; GII_identifier = 6; }
+@object GenValueClass SSeLess = {
+    GI_visMoniker = "Stunden am Tag:";
+    GVLI_minimum = MakeWWFixed(1);
+    GVLI_maximum = MakeWWFixed(MAX_LESS);
+    GVLI_value = MakeWWFixed(8);
+    GVLI_increment = MakeWWFixed(1);
+}
+@object GenBooleanGroupClass SSeAB = {
+    GI_comp = @SSeABOn;
+}
+@object GenBooleanClass SSeABOn = {
+    GI_visMoniker = "Zwei verschiedene Wochen (A und B)";
+    GBI_identifier = 1;
+}
+@object GenItemGroupClass SSeThis = {
+    GI_visMoniker = "Die jetzige Kalenderwoche ist:";
+    GI_comp = @SSeA, @SSeB;
+    GIGI_selection = 0;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenItemClass SSeA = { GI_visMoniker = "Woche A"; GII_identifier = 0; }
+@object GenItemClass SSeB = { GI_visMoniker = "Woche B"; GII_identifier = 1; }
+@object GenTriggerClass SSeOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SETUP_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass SSeCancel = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Stundenzeiten ---------- */
+
+@object GenInteractionClass STimeDialog = {
+    GI_visMoniker = "Stundenzeiten";
+    GI_comp = @STiMain, @STiOK, @STiCancel;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+}
+@object GenInteractionClass STiMain = {
+    GI_comp = @STiList, @STiRight;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenDynamicListClass STiList = {
+    GIGI_selection = 0;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_TIME_SELECT;
+    GDLI_queryMsg = MSG_SP_TIME_QUERY;
+    HINT_ITEM_GROUP_SCROLLABLE;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 20, SST_LINES_OF_TEXT | 12, 12 };
+}
+@object GenInteractionClass STiRight = {
+    GI_comp = @STiOne, @STiAuto;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenInteractionClass STiOne = {
+    GI_visMoniker = "Gew\212hlte Stunde";
+    HINT_DRAW_IN_BOX;
+    GI_comp = @STiFrom, @STiTo;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenInteractionClass STiFrom = {
+    GI_comp = @STiFH, @STiFM;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenValueClass STiFH = {
+    GI_visMoniker = "Beginn:";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(23);
+    GVLI_value = MakeWWFixed(8);
+    GVLI_increment = MakeWWFixed(1);
+}
+@object GenValueClass STiFM = {
+    GI_visMoniker = ":";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(59);
+    GVLI_value = MakeWWFixed(0);
+    GVLI_increment = MakeWWFixed(5);
+}
+@object GenInteractionClass STiTo = {
+    GI_comp = @STiTH, @STiTM;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenValueClass STiTH = {
+    GI_visMoniker = "Ende:";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(23);
+    GVLI_value = MakeWWFixed(8);
+    GVLI_increment = MakeWWFixed(1);
+}
+@object GenValueClass STiTM = {
+    GI_visMoniker = ":";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(59);
+    GVLI_value = MakeWWFixed(45);
+    GVLI_increment = MakeWWFixed(5);
+}
+@object GenInteractionClass STiAuto = {
+    GI_visMoniker = "Alle ab der 1. Stunde berechnen (Minuten)";
+    HINT_DRAW_IN_BOX;
+    GI_comp = @STiLen, @STiP0, @STiP2, @STiP4, @STiP6, @STiCalc;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_CENTER_CHILDREN_ON_MONIKERS;
+}
+@object GenValueClass STiLen = {
+    GI_visMoniker = "Dauer einer Stunde:";
+    GVLI_minimum = MakeWWFixed(20);
+    GVLI_maximum = MakeWWFixed(120);
+    GVLI_value = MakeWWFixed(45);
+    GVLI_increment = MakeWWFixed(5);
+}
+@object GenValueClass STiP0 = {
+    GI_visMoniker = "Kleine Pause:";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(60);
+    GVLI_value = MakeWWFixed(5);
+    GVLI_increment = MakeWWFixed(5);
+}
+@object GenValueClass STiP2 = {
+    GI_visMoniker = "Pause nach der 2. Stunde:";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(120);
+    GVLI_value = MakeWWFixed(20);
+    GVLI_increment = MakeWWFixed(5);
+}
+@object GenValueClass STiP4 = {
+    GI_visMoniker = "Pause nach der 4. Stunde:";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(120);
+    GVLI_value = MakeWWFixed(15);
+    GVLI_increment = MakeWWFixed(5);
+}
+@object GenValueClass STiP6 = {
+    GI_visMoniker = "Pause nach der 6. Stunde:";
+    GVLI_minimum = MakeWWFixed(0);
+    GVLI_maximum = MakeWWFixed(120);
+    GVLI_value = MakeWWFixed(10);
+    GVLI_increment = MakeWWFixed(5);
+}
+@object GenTriggerClass STiCalc = {
+    GI_visMoniker = "Berechnen";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_TIME_CALC;
+}
+@object GenTriggerClass STiOK = {
+    GI_visMoniker = "OK";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_TIME_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass STiCancel = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Faecher ---------- */
+
+@object GenInteractionClass SSubjDialog = {
+    GI_visMoniker = "F\212cher";
+    GI_comp = @SSuMain, @SSuOK, @SSuNew, @SSuDel, @SSuClose;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+}
+@object GenInteractionClass SSuMain = {
+    GI_comp = @SSuList, @SSuRight;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenDynamicListClass SSuList = {
+    GIGI_selection = 0;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_SUBJ_SELECT;
+    GDLI_queryMsg = MSG_SP_SUBJ_QUERY;
+    HINT_ITEM_GROUP_SCROLLABLE;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 24, SST_LINES_OF_TEXT | 12, 12 };
+}
+@object GenInteractionClass SSuRight = {
+    GI_comp = @SSuTexts, @SSuColor;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenInteractionClass SSuTexts = {
+    GI_comp = @SSuName, @SSuAbbr, @SSuWho, @SSuRoom;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+    HINT_CENTER_CHILDREN_ON_MONIKERS;
+}
+@object GenTextClass SSuName = {
+    GI_visMoniker = "Fach:";
+    GTXI_text = "";
+    GTXI_maxLength = NAME_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 20, 0, 0 };
+}
+@object GenTextClass SSuAbbr = {
+    GI_visMoniker = "K\237rzel:";
+    GTXI_text = "";
+    GTXI_maxLength = ABBR_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 8, 0, 0 };
+}
+@object GenTextClass SSuWho = {
+    GI_visMoniker = "Lehrer:";
+    GTXI_text = "";
+    GTXI_maxLength = WHO_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 20, 0, 0 };
+}
+@object GenTextClass SSuRoom = {
+    GI_visMoniker = "Raum:";
+    GTXI_text = "";
+    GTXI_maxLength = ROOM_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 12, 0, 0 };
+}
+/* Farbfelder in der Reihenfolge von sColors (sbild.goh) */
+@object GenItemGroupClass SSuColor = {
+    GI_visMoniker = "Farbe:";
+    GI_comp = @SSuC0, @SSuC1, @SSuC2, @SSuC3, @SSuC4, @SSuC5, @SSuC6, @SSuC7, @SSuC8, @SSuC9, @SSuC10, @SSuC11;
+    GIGI_selection = 0;
+    HINT_ITEM_GROUP_TOOLBOX_STYLE;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+    HINT_WRAP_AFTER_CHILD_COUNT = 6;
+    HINT_PLACE_MONIKER_ABOVE;
+}
+@object GenItemClass SSuC0 = { GI_visMoniker = list { @SMonC0 }; GII_identifier = 0; }
+@visMoniker SMonC0 = {        /* Rot */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(214, 58, 58), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC1 = { GI_visMoniker = list { @SMonC1 }; GII_identifier = 1; }
+@visMoniker SMonC1 = {        /* Orange */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(240, 140, 30), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC2 = { GI_visMoniker = list { @SMonC2 }; GII_identifier = 2; }
+@visMoniker SMonC2 = {        /* Gelb */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(232, 200, 20), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC3 = { GI_visMoniker = list { @SMonC3 }; GII_identifier = 3; }
+@visMoniker SMonC3 = {        /* Hellgruen */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(130, 196, 60), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC4 = { GI_visMoniker = list { @SMonC4 }; GII_identifier = 4; }
+@visMoniker SMonC4 = {        /* Gruen */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(30, 140, 70), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC5 = { GI_visMoniker = list { @SMonC5 }; GII_identifier = 5; }
+@visMoniker SMonC5 = {        /* Tuerkis */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(20, 160, 160), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC6 = { GI_visMoniker = list { @SMonC6 }; GII_identifier = 6; }
+@visMoniker SMonC6 = {        /* Hellblau */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(80, 170, 235), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC7 = { GI_visMoniker = list { @SMonC7 }; GII_identifier = 7; }
+@visMoniker SMonC7 = {        /* Blau */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(40, 90, 190), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC8 = { GI_visMoniker = list { @SMonC8 }; GII_identifier = 8; }
+@visMoniker SMonC8 = {        /* Violett */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(130, 80, 190), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC9 = { GI_visMoniker = list { @SMonC9 }; GII_identifier = 9; }
+@visMoniker SMonC9 = {        /* Rosa */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(226, 100, 170), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC10 = { GI_visMoniker = list { @SMonC10 }; GII_identifier = 10; }
+@visMoniker SMonC10 = {        /* Braun */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(150, 100, 60), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenItemClass SSuC11 = { GI_visMoniker = list { @SMonC11 }; GII_identifier = 11; }
+@visMoniker SMonC11 = {        /* Grau */
+    cachedSize = 24, 16;
+    gstring {
+        GSSetAreaColor(130, 136, 146), GSFillRect(0, 0, 24, 16), GSEndString()
+    }
+}
+@object GenTriggerClass SSuOK = {
+    GI_visMoniker = "\206bernehmen";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SUBJ_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass SSuNew = {
+    GI_visMoniker = "Neues Fach";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SUBJ_NEW;
+    HINT_SEEK_REPLY_BAR;
+}
+@object GenTriggerClass SSuDel = {
+    GI_visMoniker = "L\232schen";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SUBJ_DELETE;
+    HINT_SEEK_REPLY_BAR;
+}
+/* auch Schliessen uebernimmt, was gerade in den Feldern steht */
+@object GenTriggerClass SSuClose = {
+    GI_visMoniker = "Schlie\247en";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SUBJ_APPLY;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Stunde bearbeiten ---------- */
+
+@object GenInteractionClass SCellDialog = {
+    GI_visMoniker = "Stunde bearbeiten";
+    GI_comp = @SCeWhere, @SCeList, @SCeRoom, @SCeOK, @SCeCancel;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+}
+@object GenGlyphClass SCeWhere = { GI_visMoniker = "Montag, 1. Stunde"; }
+@object GenDynamicListClass SCeList = {
+    GIGI_selection = 0;
+    GIGI_destination = process;
+    GDLI_queryMsg = MSG_SP_CELL_QUERY;
+    HINT_ITEM_GROUP_SCROLLABLE;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 30, SST_LINES_OF_TEXT | 10, 10 };
+}
+@object GenTextClass SCeRoom = {
+    GI_visMoniker = "Raum, falls anders als sonst:";
+    GTXI_text = "";
+    GTXI_maxLength = ROOM_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 12, 0, 0 };
+}
+@object GenTriggerClass SCeOK = {
+    GI_visMoniker = "OK";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_CELL_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass SCeCancel = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+/* ---------- Eintrag in der Kalenderwoche ---------- */
+
+@object GenInteractionClass SEntryDialog = {
+    GI_visMoniker = "Eintrag";
+    GI_comp = @SEnWhere, @SEnMain, @SEnText, @SEnOK, @SEnDel, @SEnCancel;
+    GII_visibility = GIV_DIALOG;
+    GII_type = GIT_MULTIPLE_RESPONSE;
+    GII_attrs = @default | GIA_NOT_USER_INITIATABLE;
+}
+@object GenGlyphClass SEnWhere = { GI_visMoniker = "Montag, 1.1.2026"; }
+@object GenInteractionClass SEnMain = {
+    GI_comp = @SEnList, @SEnRight;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenDynamicListClass SEnList = {
+    GIGI_selection = 0;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_ENTRY_SELECT;
+    GDLI_queryMsg = MSG_SP_ENTRY_QUERY;
+    HINT_ITEM_GROUP_SCROLLABLE;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 30, SST_LINES_OF_TEXT | 6, 6 };
+}
+@object GenInteractionClass SEnRight = {
+    GI_comp = @SEnKind, @SEnDone, @SEnNext;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenItemGroupClass SEnKind = {
+    GI_visMoniker = "Art:";
+    GI_comp = @SEnK0, @SEnK1, @SEnK2, @SEnK3, @SEnK4;
+    GIGI_selection = K_HOMEWORK;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenItemClass SEnK0 = { GI_visMoniker = "Hausaufgabe (f\212llig)"; GII_identifier = K_HOMEWORK; }
+@object GenItemClass SEnK1 = { GI_visMoniker = "Arbeit / Test"; GII_identifier = K_TEST; }
+@object GenItemClass SEnK2 = { GI_visMoniker = "Unterrichtsthema"; GII_identifier = K_TOPIC; }
+@object GenItemClass SEnK3 = { GI_visMoniker = "Termin / Notiz"; GII_identifier = K_DATE; }
+@object GenItemClass SEnK4 = { GI_visMoniker = "Unterricht f\212llt aus"; GII_identifier = K_CANCEL; }
+@object GenBooleanGroupClass SEnDone = {
+    GI_comp = @SEnDoneOn;
+}
+@object GenBooleanClass SEnDoneOn = { GI_visMoniker = "Erledigt"; GBI_identifier = 1; }
+/* verschiebt den Eintrag auf die naechste Stunde desselben Fachs */
+@object GenTriggerClass SEnNext = {
+    GI_visMoniker = "Zur n\212chsten Stunde des Fachs";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_ENTRY_NEXT;
+}
+@object GenTextClass SEnText = {
+    GI_visMoniker = "Text:";
+    GTXI_text = "";
+    GTXI_maxLength = TEXT_LEN - 1;
+    GTXI_attrs = @default | GTA_SINGLE_LINE_TEXT;
+    HINT_FIXED_SIZE = { SST_AVG_CHAR_WIDTHS | 56, 0, 0 };
+}
+@object GenTriggerClass SEnOK = {
+    GI_visMoniker = "Speichern";
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_ENTRY_APPLY;
+    HINT_SEEK_REPLY_BAR;
+    HINT_DEFAULT_DEFAULT_ACTION;
+}
+@object GenTriggerClass SEnDel = {
+    GI_visMoniker = "L\232schen";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_ENTRY_DELETE;
+    GI_attrs = @default | GA_SIGNAL_INTERACTION_COMPLETE;
+    HINT_SEEK_REPLY_BAR;
+}
+@object GenTriggerClass SEnCancel = {
+    GI_visMoniker = @VMO_CANCEL, "Abbrechen";
+    ATTR_GEN_TRIGGER_INTERACTION_COMMAND = IC_DISMISS;
+    HINT_SEEK_REPLY_BAR;
+}
+
+@end DialogUI;

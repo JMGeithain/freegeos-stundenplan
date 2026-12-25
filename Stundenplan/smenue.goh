@@ -1,0 +1,254 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     smenue.goh  -  Menues und Druckdialog
+ *
+ *  Hinweis zu den Kuerzeln: goc zaehlt einen Oktalcode (\237) als vier
+ *  Zeichen und wuerde dahinter den falschen Buchstaben unterstreichen.
+ *  Menuepunkte bekommen darum nur Kuerzel, die vor dem ersten Umlaut
+ *  stehen.
+ *
+ ***********************************************************************/
+
+@start MenuUI;
+
+/* ---------- Datei (Beenden fuegt die UI selbst an) ---------- */
+
+@object GenInteractionClass SFileMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @SDocControl, @SPrintControl, @SInfoTrigger;
+    GII_visibility = GIV_POPUP;
+    ATTR_GEN_INTERACTION_GROUP_TYPE = (GIGT_FILE_MENU);
+}
+
+/* Dokumentsteuerung: Neu, Oeffnen, Speichern, Vorlagen, Startdialog. Es
+ * ist immer nur ein Plan offen. */
+@object GenDocumentControlClass SDocControl = {
+    GDCI_documentToken = { DOC_TOKEN, MANUF_ID };
+    GDCI_noNameText = "Kein Plan";
+    GDCI_templateDir = "Stundenplan";
+    GDCI_features = @default | GDCF_SUPPORTS_USER_SETTABLE_DEFAULT_DOCUMENT;
+    GDCI_documentGroup = SDocGroup;
+    GDCI_enableDisableList = SEnableList;
+}
+/* nur bedienbar, solange ein Plan offen ist */
+@chunk optr SEnableList[] = {
+    @SView, @SPrintControl, @SEditMenu, @SViewMenu, @SPlanMenu, @SToolbar
+};
+
+/* Drucken: Das PrintControl zeigt seinen Dialog selbst, ergaenzt um die
+ * Auswahl aus SPrintOpts. Danach bekommt der Prozess die Nachricht
+ * MSG_PRINT_START_PRINTING. */
+@object PrintControlClass SPrintControl = {
+    PCI_attrs = @default & ~(PCA_TEXT_MODE | PCA_PAGE_CONTROLS);
+    PCI_output = process;
+    PCI_docNameOutput = process;
+    PCI_docSizeInfo = { PAGE_W, PAGE_H, (PO_LANDSCAPE * PLP_ORIENTATION) | PT_PAPER,
+                        { PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN } };
+    ATTR_GEN_INTERACTION_GROUP_TYPE = GIGT_PRINT_GROUP;
+    ATTR_GEN_CONTROL_PROHIBIT_UI = PRINTCF_FAX_TRIGGER;
+    ATTR_PRINT_CONTROL_APP_UI = @SPrintOpts;
+}
+
+@object GenTriggerClass SInfoTrigger = {
+    GI_visMoniker = 'I', "Info \237ber Stundenplan";
+    GTI_destination = @SAboutDialog;
+    GTI_actionMsg = MSG_GEN_INTERACTION_INITIATE;
+    HINT_TRIGGER_BRINGS_UP_WINDOW;
+}
+
+/* ---------- Bearbeiten ---------- */
+
+@object GenInteractionClass SEditMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = 'B', "Bearbeiten";
+    GI_comp = @SEUndo, @SEClipGroup, @SECellGroup, @SEWeekGroup;
+    GII_visibility = GIV_POPUP;
+}
+@object GenTriggerClass SEUndo = {
+    GI_visMoniker = 'R', "R\237ckg\212ngig";
+    GI_kbdAccelerator = control 'z';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_UNDO;
+}
+@object GenInteractionClass SEClipGroup = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @SECut, @SECopy, @SEPaste;
+}
+@object GenTriggerClass SECut = {
+    GI_visMoniker = 'A', "Ausschneiden";
+    GI_kbdAccelerator = control 'x';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_CUT;
+}
+@object GenTriggerClass SECopy = {
+    GI_visMoniker = 'K', "Kopieren";
+    GI_kbdAccelerator = control 'c';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_COPY;
+}
+@object GenTriggerClass SEPaste = {
+    GI_visMoniker = 'E', "Einf\237gen";
+    GI_kbdAccelerator = control 'v';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_PASTE;
+}
+@object GenInteractionClass SECellGroup = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @SEEdit, @SEDelete;
+}
+@object GenTriggerClass SEEdit = {
+    GI_visMoniker = 'S', "Stunde oder Eintrag bearbeiten ...";
+    GI_kbdAccelerator = control 'e';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_EDIT;
+}
+@object GenTriggerClass SEDelete = {
+    GI_visMoniker = 'L', "L\232schen";
+    GI_kbdAccelerator = control 'd';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_DELETE;
+}
+@object GenInteractionClass SEWeekGroup = {
+    GI_comp = @SECopyAB, @SEClear, @SEClean;
+}
+@object GenTriggerClass SECopyAB = {
+    GI_visMoniker = 'W', "Woche in die andere kopieren";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_COPY_AB;
+}
+@object GenTriggerClass SEClear = {
+    GI_visMoniker = 'P', "Plan leeren ...";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_CLEAR;
+}
+@object GenTriggerClass SEClean = {
+    GI_visMoniker = 't', "Alte Eintr\212ge l\232schen ...";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_CLEAN_UP;
+}
+
+/* ---------- Ansicht ---------- */
+
+@object GenInteractionClass SViewMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = 'A', "Ansicht";
+    GI_comp = @SViewList, @SVWeekGroup, @SVSwap, @SVFilterMenu;
+    GII_visibility = GIV_POPUP;
+}
+@object GenItemGroupClass SViewList = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @SVlPlan, @SVlWeek, @SVlList;
+    GIGI_selection = V_PLAN;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_SET_VIEW;
+}
+@object GenItemClass SVlPlan = {
+    GI_visMoniker = 'S', "Stundenplan";
+    GI_kbdAccelerator = control '1';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GII_identifier = V_PLAN;
+}
+@object GenItemClass SVlWeek = {
+    GI_visMoniker = 'W', "Woche";
+    GI_kbdAccelerator = control '2';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GII_identifier = V_WEEK;
+}
+@object GenItemClass SVlList = {
+    GI_visMoniker = 'A', "Aufgaben";
+    GI_kbdAccelerator = control '3';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GII_identifier = V_LIST;
+}
+@object GenInteractionClass SVWeekGroup = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_comp = @SVPrev, @SVToday, @SVNext;
+}
+@object GenTriggerClass SVPrev = {
+    GI_visMoniker = 'V', "Vorige Woche";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_PREV;
+}
+@object GenTriggerClass SVToday = {
+    GI_visMoniker = 'H', "Heute";
+    GI_kbdAccelerator = control 'h';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_TODAY;
+}
+@object GenTriggerClass SVNext = {
+    GI_visMoniker = 'N', "N\212chste Woche";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_NEXT;
+}
+@object GenTriggerClass SVSwap = {
+    GI_visMoniker = 'w', "A/B-Woche im Plan wechseln";
+    GI_kbdAccelerator = control 'b';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SWAP_AB;
+}
+@object GenInteractionClass SVFilterMenu = {
+    GI_visMoniker = 'u', "Aufgabenliste";
+    GI_comp = @SVFilter;
+    GII_visibility = GIV_POPUP;
+}
+@object GenItemGroupClass SVFilter = {
+    GI_comp = @SVfOpen, @SVfAll;
+    GIGI_selection = LIST_OPEN;
+    GIGI_destination = process;
+    GIGI_applyMsg = MSG_SP_SET_FILTER;
+}
+@object GenItemClass SVfOpen = { GI_visMoniker = 'O', "Offene Aufgaben und Termine"; GII_identifier = LIST_OPEN; }
+@object GenItemClass SVfAll  = { GI_visMoniker = 'A', "Alle Eintr\212ge"; GII_identifier = LIST_ALL; }
+
+/* ---------- Plan ---------- */
+
+@object GenInteractionClass SPlanMenu = {
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GI_states = @default & ~GS_ENABLED;
+    GI_visMoniker = 'P', "Plan";
+    GI_comp = @SPSetup, @SPSubj, @SPTime;
+    GII_visibility = GIV_POPUP;
+}
+@object GenTriggerClass SPSetup = {
+    GI_visMoniker = 'P', "Plan einrichten ...";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SETUP_OPEN;
+}
+@object GenTriggerClass SPSubj = {
+    GI_visMoniker = 'F', "F\212cher ...";
+    GI_kbdAccelerator = control 'f';
+    GI_attrs = @default | GA_KBD_SEARCH_PATH;
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_SUBJ_OPEN;
+}
+@object GenTriggerClass SPTime = {
+    GI_visMoniker = 'S', "Stundenzeiten ...";
+    GTI_destination = process;  GTI_actionMsg = MSG_SP_TIME_OPEN;
+}
+
+@end MenuUI;
+
+/* Eigene Auswahl im Druckdialog. Das PrintControl haengt den Baum ein und
+ * macht ihn sichtbar; er darf hier noch nicht USABLE sein. */
+@start PrintUI;
+
+@object GenInteractionClass SPrintOpts = {
+    GI_comp = @SPrintList, @SPrintBool;
+    GI_states = @default & ~GS_USABLE;
+    HINT_ORIENT_CHILDREN_HORIZONTALLY;
+}
+@object GenItemGroupClass SPrintList = {
+    GI_comp = @SPrPlan, @SPrWeek, @SPrBlank, @SPrList, @SPrSmall;
+    GIGI_selection = PRT_PLAN;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenItemClass SPrPlan  = { GI_visMoniker = 'S', "Stundenplan"; GII_identifier = PRT_PLAN; }
+@object GenItemClass SPrWeek  = { GI_visMoniker = 'W', "Woche mit Eintr\212gen"; GII_identifier = PRT_WEEK; }
+@object GenItemClass SPrBlank = { GI_visMoniker = 'z', "Woche zum Ausf\237llen"; GII_identifier = PRT_BLANK; }
+@object GenItemClass SPrList  = { GI_visMoniker = 'l', "Aufgabenliste"; GII_identifier = PRT_LIST; }
+@object GenItemClass SPrSmall = { GI_visMoniker = 'V', "Vier kleine Pl\212ne zum Ausschneiden"; GII_identifier = PRT_SMALL; }
+@object GenBooleanGroupClass SPrintBool = {
+    GI_comp = @SPrColor, @SPrTimes;
+    GBGI_selectedBooleans = PRO_COLOR | PRO_TIMES;
+    HINT_ORIENT_CHILDREN_VERTICALLY;
+}
+@object GenBooleanClass SPrColor = { GI_visMoniker = 'F', "F\212cher farbig"; GBI_identifier = PRO_COLOR; }
+@object GenBooleanClass SPrTimes = { GI_visMoniker = 'U', "Uhrzeiten"; GBI_identifier = PRO_TIMES; }
+
+@end PrintUI;

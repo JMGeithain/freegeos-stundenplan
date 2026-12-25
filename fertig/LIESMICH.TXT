@@ -1,0 +1,26 @@
+STUNDENPLAN 1.0 FöR FREEGEOS
+============================
+
+Stundenplan und Wochenplaner fÅr SchÅler und Lehrer, mit Druck.
+
+INSTALLATION
+  STPLAN.GEO in den Ordner WORLD kopieren und "Stundenplan" îffnen.
+  Beispiele: KLASSE_7.000 (SchÅler) und HERR_SOM.000 (Lehrer) nach DOCUMENT.
+
+TASTEN
+  Strg+1/2/3   Stundenplan, Woche, Aufgaben
+  Pfeiltasten  Stunde wÑhlen          Buchstabe  Fach setzen
+  Enter        bearbeiten             Entf       lîschen
+  Bild auf/ab  Woche blÑttern         Strg+B     Woche A/B
+  Strg+F       FÑcher                 Strg+Z     RÅckgÑngig (Plan)
+  Strg+P       Drucken                F1         Hilfe
+
+DRUCKEN
+  Stundenplan, Woche mit EintrÑgen, Woche zum AusfÅllen, Aufgabenliste oder
+  vier kleine PlÑne zum Ausschneiden. Als Papier A4 einstellen.
+
+HILFE
+  Hilfedatei "Stundenplan Hilfe" (USERDATA\HELP), Kontext TOC.
+  Vorschlag: HILFE\HILFE-VORSCHLAG.TXT
+
+2026 (c) Johannes Mîller, Syhra - Apache-Lizenz 2.0

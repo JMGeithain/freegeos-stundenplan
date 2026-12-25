@@ -1,0 +1,153 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     sdruck.goh  -  die Druckseiten
+ *
+ *  Alle Seiten sind A4 quer (PAGE_W x PAGE_H Punkt, 1 Punkt = 1/72 Zoll).
+ *  Gezeichnet wird mit den Funktionen aus sbild.goh in curGs.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("PrintCode")
+
+#define PRT_L        34             /* Satzspiegel */
+#define PRT_R        (PAGE_W - 34)
+#define PRT_T        30
+#define PRT_TAB      64             /* ab hier die Tabelle */
+#define PRT_BOTTOM   (PAGE_H - 42)
+#define PRT_ROW      19             /* Zeilenhoehe der Aufgabenliste */
+#define PRT_ROWS     ((PRT_BOTTOM - PRT_TAB - 20) / PRT_ROW)
+
+/* Ueberschrift links gross, rechts klein, unten der Fuss */
+static void
+PrintHead(const char *left, const char *right)
+{
+    sword rw;
+
+    PText(&cBlack);
+    Font(13, FALSE);
+    rw = Width(right);
+    TextRight(right, PRT_R, PRT_T + 8);
+    Font(22, TRUE);
+    TextFit(left, PRT_L, PRT_T, PRT_R - PRT_L - rw - 20);
+    Font(8, FALSE);
+    PText(&cGray);
+    TextRight(STR(@StrFuss), PRT_R, PRT_BOTTOM + 6);
+}
+
+/* Tabelle in ein Rechteck der Druckseite zeichnen */
+static void
+PrintTable(sword x, sword y, sword w, sword h, word ab, Boolean week, Boolean blank)
+{
+    GrSetLineWidth(curGs, 0x8000L);             /* 0,5 Punkt */
+    tb.x = x;
+    tb.y = y;
+    tb.w = w;
+    tb.h = h;
+    tb.ab = ab;
+    tb.monday = sMonday;
+    tb.week = week;
+    tb.blank = blank;
+    DrawTable(0xffff, 0);                       /* 0xffff: kein Feld gewaehlt */
+}
+
+/* Seitenzahl zu einer Auswahl im Druckdialog */
+static word
+PrintPages(word what)
+{
+    if (what == PRT_PLAN) return sPlan.abOn ? 2 : 1;
+    if (what == PRT_LIST) {
+        BuildList();
+        return sNumList ? (sNumList + PRT_ROWS - 1) / PRT_ROWS : 1;
+    }
+    return 1;
+}
+
+/***********************************************************************
+ *              PrintSmall
+ ***********************************************************************
+ * ZWECK:       Vier kleine Plaene (je A6) auf einem Blatt, mit
+ *              Schnittlinien; bei A/B-Wochen zwei von jeder.
+ ***********************************************************************/
+static void
+PrintSmall(void)
+{
+    static char l[TITLE_LEN * 2 + 8], r[TITLE_LEN + YEAR_LEN + 8];
+    word  i, ab;
+    sword x, y;
+
+    for (i = 0; i < 4; i++) {
+        x = (i & 1) ? PAGE_W / 2 : 0;
+        y = (i & 2) ? PAGE_H / 2 : 0;
+        ab = sPlan.abOn ? i & 1 : 0;
+        PlanTitle(l, r, ab);
+        PText(&cBlack);
+        Font(8, FALSE);
+        TextRight(r, x + PAGE_W / 2 - 24, y + 24);
+        Font(11, TRUE);
+        TextFit(l, x + 24, y + 22, PAGE_W / 2 - 60 - Width(r));
+        PrintTable(x + 24, y + 38, PAGE_W / 2 - 48, PAGE_H / 2 - 60,
+                   ab, FALSE, FALSE);
+    }
+    PLine(&cGray);
+    GrSetLineStyle(curGs, LS_DASHED, 0, NULL, 0);
+    GrDrawVLine(curGs, PAGE_W / 2, 0, PAGE_H);
+    GrDrawHLine(curGs, 0, PAGE_H / 2, PAGE_W);
+    GrSetLineStyle(curGs, LS_SOLID, 0, NULL, 0);
+}
+
+/* eine Seite der Aufgabenliste, ab 0 */
+static void
+PrintList(word page)
+{
+    static char t[30];
+    word  i, first = page * PRT_ROWS;
+    sword y = PRT_TAB + 20;
+
+    t[0] = 0;
+    strcat(t, STR(@StrStand));
+    AddDate(t, sToday, TRUE);
+    PrintHead(sFilter == LIST_OPEN ? STR(@StrOffen) : STR(@StrAlle), t);
+    GrSetLineWidth(curGs, 0x8000L);
+    DrawListHead(PRT_L, PRT_TAB, PRT_R - PRT_L, 20, 11);
+    for (i = first; i < sNumList && i < first + PRT_ROWS; i++) {
+        DrawListRow(sList[i], PRT_L, y, PRT_R - PRT_L, PRT_ROW, 11, FALSE);
+        y += PRT_ROW;
+    }
+}
+
+/***********************************************************************
+ *              PrintAll
+ ***********************************************************************
+ * ZWECK:       Alle Seiten drucken.
+ * AUFGERUFEN:  MSG_PRINT_START_PRINTING
+ * PARAMETER:   what   PRT_...
+ *              times  Uhrzeiten mitdrucken
+ ***********************************************************************/
+static void
+PrintAll(word what, Boolean times)
+{
+    static char l[TITLE_LEN * 2 + 8], r[TITLE_LEN + YEAR_LEN + 8];
+    word i, n = PrintPages(what);
+
+    tb.times = times;
+    for (i = 0; i < n; i++) {
+        GrSaveState(curGs);
+        if (what == PRT_LIST) {
+            PrintList(i);
+        } else if (what == PRT_SMALL) {
+            PrintSmall();
+        } else {
+            if (what == PRT_PLAN) PlanTitle(l, r, i);
+            else WeekTitle(l, r);
+            PrintHead(l, r);
+            PrintTable(PRT_L, PRT_TAB, PRT_R - PRT_L, PRT_BOTTOM - PRT_TAB,
+                       what == PRT_PLAN ? i : WeekAB(sMonday),
+                       what != PRT_PLAN, what == PRT_BLANK);
+        }
+        GrRestoreState(curGs);
+        GrNewPage(curGs, PEC_FORM_FEED);
+    }
+}
+
+#pragma code_seg()

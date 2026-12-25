@@ -1,0 +1,32 @@
+Vorschlag für die Hilfedatei "Stundenplan Hilfe" (USERDATA\HELP)
+Das Programm ruft den Kontext TOC auf ("?" in der Titelleiste und F1).
+
+--- Kontext: TOC ---
+
+STUNDENPLAN
+
+Neuer Plan: Nach "Neu" fragt das Programm, ob der Plan für Schüler oder Lehrer
+ist, und nach Klasse, Schuljahr, Tagen und Stunden. Alles lässt sich später
+unter "Plan" ändern.
+
+Fächer eintragen: Klicken Sie links auf ein Fach und dann im Plan auf jede
+Stunde, in der es liegt. Schneller geht es mit der Tastatur: Stunde mit den
+Pfeiltasten wählen und den Anfangsbuchstaben tippen. Beginnen mehrere Fächer
+so, tippen Sie ihn noch einmal. Der Radierer oder Entf leert eine Stunde.
+
+Fächer bearbeiten: Doppelklick auf ein Fach in der Leiste. Lehrer legen für
+jede Klasse ein eigenes Fach an.
+
+A- und B-Woche: Unter "Plan einrichten" einschalten. Woche B beginnt als Kopie
+von Woche A. Strg+B wechselt zwischen beiden.
+
+Woche: Zeigt die Kalenderwoche. Mit der Eingabetaste oder einem Doppelklick
+tragen Sie Hausaufgaben, Arbeiten, Themen, Termine oder Ausfall ein. In der
+Zeile "Ganzer Tag" stehen Termine und freie Tage. "Zur nächsten Stunde des
+Fachs" verschiebt eine Hausaufgabe auf den Tag, an dem sie fällig ist.
+
+Aufgaben: Klicken Sie auf das Kästchen, wenn etwas erledigt ist. Überfällige
+Hausaufgaben sind rot.
+
+Drucken: Wählen Sie im Druckdialog, was gedruckt wird, und stellen Sie als
+Papier A4 ein.

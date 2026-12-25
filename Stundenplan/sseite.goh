@@ -1,0 +1,278 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     sseite.goh  -  die drei Ansichten am Bildschirm
+ *
+ ***********************************************************************/
+
+#define PAL_TOOLS    2              /* Auswaehlen, Radierer */
+#define LIST_ROW     18             /* Zeilenhoehe der Aufgabenliste */
+
+#pragma code_seg("PageCode")
+
+/* Kopfleiste: links Titel, rechts Zusatz */
+static void
+Header(const char *left, const char *right)
+{
+    sword rw = 0;
+
+    Fill(&cHead, 0, 0, sW, HDR_H);
+    PText(&cWhite);
+    if (right[0]) {
+        Font(12, FALSE);
+        rw = Width(right) + 16;
+        TextRight(right, sW - 8, 6);
+    }
+    Font(14, TRUE);
+    TextFit(left, 8, 5, sW - 16 - rw);
+}
+
+/* ---------- Fachleiste neben dem Stundenplan ---------- */
+
+/* Aufteilung: Spalten, Zeilen und Zeilenhoehe. Reicht die Hoehe nicht fuer
+ * alle Faecher untereinander, stehen die Kuerzel in zwei Spalten. */
+static void
+PalLayout(word *cols, word *rows, sword *h)
+{
+    word  n = sNumSubj + PAL_TOOLS;
+    sword avail = sH - HDR_H - 4;
+
+    *cols = ((sword) (n + 1) * 13 > avail) ? 2 : 1;
+    *rows = (n + *cols - 1) / *cols;
+    *h = avail / (sword) (*rows + 1);           /* + 1: Summe */
+    if (*h > 20) *h = 20;
+}
+
+/* Werkzeug zu Feld i der Leiste: erst die beiden festen, dann Faecher */
+static word
+PalTool(word i)
+{
+    if (i == 0) return TOOL_SELECT;
+    if (i == 1) return TOOL_ERASE;
+    return sOrder[i - PAL_TOOLS];
+}
+
+/***********************************************************************
+ *              PaintPalette
+ ***********************************************************************
+ * ZWECK:       Fachleiste: Auswaehlen, Radierer, alle Faecher mit ihrer
+ *              Zahl von Wochenstunden, unten die Summe.
+ ***********************************************************************/
+static void
+PaintPalette(void)
+{
+    static char t[NAME_LEN + WHO_LEN + 4];
+    word  i, tool, cols, rows, n, sum = 0, size;
+    sword x, y, w, h, nw;
+    SSubject *s;
+
+    PalLayout(&cols, &rows, &h);
+    w = PAL_W / cols;
+    size = h >= 17 ? 12 : h >= 14 ? 11 : 9;
+    Fill(&cTime, 0, HDR_H, PAL_W, sH);
+    for (i = 0; i < sNumSubj + PAL_TOOLS; i++) {
+        x = (sword) (i / rows) * w;
+        y = HDR_H + 2 + (sword) (i % rows) * h;
+        tool = PalTool(i);
+        if (tool == sTool) {                    /* gewaehlt */
+            Fill(&cHead, x, y, x + w - 2, y + h);
+            PText(&cWhite);
+        } else {
+            PText(&cBlack);
+        }
+        t[0] = 0;
+        nw = 0;
+        Font(size, FALSE);
+        if (i < PAL_TOOLS) {
+            AddField(t, STR(@StrWahl), i);
+        } else {
+            s = &sPlan.subj[tool];
+            Fill(&sColors[s->color][0], x + 4, y + 2, x + 12, y + h - 2);
+            n = CountSubj(tool);
+            sum += n;
+            if (n) {
+                AddNum(t, n, FALSE);
+                nw = Width(t) + 4;
+                TextRight(t, x + w - 6, y + (h - LineH(size)) / 2);
+                t[0] = 0;
+            }
+            strcat(t, cols == 1 || !s->abbr[0] ? s->name : s->abbr);
+            if (sPlan.role == ROLE_TEACHER && s->who[0]) {
+                /* Lehrer: Klasse muss zu lesen sein, Fach notfalls kurz */
+                if (Width(t) + Width(s->who) + 4 > w - 22 - nw && s->abbr[0]) {
+                    strcpy(t, s->abbr);
+                }
+                strcat(t, " ");
+                strcat(t, s->who);
+            }
+        }
+        TextFit(t, x + 16, y + (h - LineH(size)) / 2, w - 22 - nw);
+    }
+    t[0] = 0;
+    strcat(t, STR(@StrGesamt));
+    AddNum(t, sum, FALSE);
+    Font(size, TRUE);
+    PText(&cGray);
+    TextRight(t, PAL_W - 6, HDR_H + 2 + (sword) rows * h + (h - LineH(size)) / 2);
+}
+
+/* Feld der Leiste an der Stelle x/y, 0xffff = keins */
+static word
+PalHit(sword x, sword y)
+{
+    word  cols, rows, i;
+    sword h;
+
+    PalLayout(&cols, &rows, &h);
+    y -= HDR_H + 2;
+    if (y < 0 || y >= (sword) rows * h) return 0xffff;
+    i = (word) (y / h) + (word) (x / (sword) (PAL_W / cols)) * rows;
+    return i < sNumSubj + PAL_TOOLS ? i : 0xffff;
+}
+
+/* ---------- Ansichten ---------- */
+
+/* tb fuer die Ansicht am Bildschirm einstellen, auch fuer die Maus */
+static void
+ScreenTable(void)
+{
+    tb.x = sView == V_PLAN ? PAL_W : 0;
+    tb.y = HDR_H;
+    tb.w = sW - 1 - tb.x;
+    tb.h = sH - 1 - HDR_H;
+    tb.week = sView == V_WEEK;
+    tb.ab = tb.week ? WeekAB(sMonday) : sAB;
+    tb.monday = sMonday;
+    tb.blank = FALSE;
+    tb.times = TRUE;
+    LayoutTable();
+}
+
+/* Ueberschrift des Plans: Titel und Klasse; rechts Schuljahr und Woche.
+ * Auch fuer die Druckseiten. */
+static void
+PlanTitle(char *left, char *right, word ab)
+{
+    strcpy(left, sPlan.title);
+    if (sPlan.owner[0]) {
+        if (left[0]) strcat(left, "  \245  ");
+        strcat(left, sPlan.owner);
+    }
+    strcpy(right, sPlan.year);
+    if (sPlan.abOn) {
+        if (right[0]) strcat(right, "  \245  ");
+        AddField(right, STR(@StrWocheAB), ab);
+    }
+}
+
+/* Ueberschrift der Kalenderwoche: KW 52 - 21.12. bis 25.12.2026 */
+static void
+WeekTitle(char *left, char *right)
+{
+    left[0] = 0;
+    strcat(left, STR(@StrKW));
+    AddNum(left, WeekNum(sMonday), FALSE);
+    strcat(left, "  \245  ");
+    AddDate(left, sMonday, FALSE);
+    strcat(left, STR(@StrBis));
+    AddDate(left, sMonday + sPlan.nDays - 1, TRUE);
+    strcpy(right, sPlan.owner);
+    if (sPlan.abOn) {
+        if (right[0]) strcat(right, "  \245  ");
+        AddField(right, STR(@StrWocheAB), WeekAB(sMonday));
+    }
+}
+
+/* so viele Zeilen der Aufgabenliste passen ins Fenster */
+static word
+ListRows(void)
+{
+    return (word) ((sH - HDR_H - 20) / LIST_ROW);
+}
+
+static void
+PaintList(void)
+{
+    static char t[30];
+    word  i, rows = ListRows();
+    sword y = HDR_H + 20;
+
+    t[0] = 0;
+    strcat(t, STR(@StrStand));
+    AddDate(t, sToday, TRUE);
+    Header(sFilter == LIST_OPEN ? STR(@StrOffen) : STR(@StrAlle), t);
+    DrawListHead(0, HDR_H, sW, 20, 12);
+    for (i = sListTop; i < sNumList && i < sListTop + rows; i++) {
+        DrawListRow(sList[i], 0, y, sW, LIST_ROW, 12, i == sListSel);
+        y += LIST_ROW;
+    }
+    Fill(&cWhite, 0, y, sW, sH);
+    if (!sNumList) {
+        PText(&cGray);
+        Font(12, FALSE);
+        Wrap(STR(@StrNichts), 20, y + 16, sW - 40, 16, 4);
+    }
+}
+
+/* die ganze Flaeche zeichnen; curGs ist gesetzt */
+static void
+PaintAll(void)
+{
+    static char l[TITLE_LEN * 2 + 8], r[TITLE_LEN + YEAR_LEN + 8];
+
+    if (!sFile) {
+        Fill(&cWhite, 0, 0, sW, sH);
+        PText(&cGray);
+        Font(14, FALSE);
+        Wrap(STR(@StrKeinPlan), 40, sH / 3, sW - 80, 18, 5);
+        return;
+    }
+    if (sView == V_LIST) {
+        PaintList();
+        return;
+    }
+    if (sView == V_WEEK) {
+        WeekTitle(l, r);
+    } else {
+        PlanTitle(l, r, sAB);
+        PaintPalette();
+    }
+    Header(l, r);
+    ScreenTable();
+    DrawTable(sDay, sLess);
+}
+
+/* sofort neu zeichnen, ohne das Fenster vorher zu loeschen */
+static void
+Redraw(void)
+{
+    if (!sWin) return;
+    curGs = GrCreateState(sWin);
+    PaintAll();
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+/***********************************************************************
+ *              SelectCell
+ ***********************************************************************
+ * ZWECK:       Ein anderes Feld waehlen und nur die beiden betroffenen
+ *              Felder neu zeichnen.
+ ***********************************************************************/
+static void
+SelectCell(word d, word less)
+{
+    word od = sDay, ol = sLess;
+
+    sDay = d;
+    sLess = less;
+    if (!sWin) return;
+    curGs = GrCreateState(sWin);
+    ScreenTable();
+    DrawCell(od, ol, FALSE);
+    DrawCell(sDay, sLess, TRUE);
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+#pragma code_seg()

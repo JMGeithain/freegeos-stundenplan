@@ -1,0 +1,472 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     sablauf.goh  -  Ablauf: Ansichten, Maus, Tastatur, Befehle
+ *
+ ***********************************************************************/
+
+/* in sfenster.goh */
+static void CellOpen(void);
+static void EntryOpen(word date, byte less, word item);
+
+#pragma code_seg("LogicCode")
+
+/* Rueckfrage mit Ja und Nein; TRUE = Ja */
+static Boolean
+Ask(optr text)
+{
+    return UserStandardDialog(NULL, NULL, NULL, NULL, STR(text),
+                              (CDT_QUESTION << CDBF_DIALOG_TYPE_OFFSET) |
+                              (GIT_AFFIRMATION << CDBF_INTERACTION_TYPE_OFFSET))
+           == IC_YES;
+}
+
+/* Hinweis mit OK */
+static void
+Tell(optr text)
+{
+    UserStandardDialog(NULL, NULL, NULL, NULL, STR(text),
+                       (CDT_WARNING << CDBF_DIALOG_TYPE_OFFSET) |
+                       (GIT_NOTIFICATION << CDBF_INTERACTION_TYPE_OFFSET));
+}
+
+/* ein Bedienelement freigeben oder sperren */
+static void
+Enable(optr o, Boolean on)
+{
+    if (on) @send o::MSG_GEN_SET_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+    else    @send o::MSG_GEN_SET_NOT_ENABLED(VUM_DELAYED_VIA_UI_QUEUE);
+}
+
+/* Menuepunkte und Knoepfe dem Zustand anpassen */
+static void
+UpdateButtons(void)
+{
+    Boolean week = sView == V_WEEK, plan = sView == V_PLAN;
+
+    @send SBarView::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sView, FALSE);
+    @send SViewList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sView, FALSE);
+    @send SVFilter::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(sFilter, FALSE);
+    /* Druckdialog: vorgeschlagen wird, was gerade zu sehen ist */
+    @send SPrintList::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(
+        week ? PRT_WEEK : plan ? PRT_PLAN : PRT_LIST, FALSE);
+    Enable(@SBPrev, week);
+    Enable(@SBToday, week);
+    Enable(@SBNext, week);
+    Enable(@SVPrev, week);
+    Enable(@SVNext, week);
+    Enable(@SVSwap, plan && sPlan.abOn);
+    Enable(@SEUndo, sCanUndo);
+    Enable(@SECut, plan);
+    Enable(@SECopy, plan);
+    Enable(@SEPaste, plan && sHasClip);
+    Enable(@SECopyAB, plan && sPlan.abOn);
+    Enable(@SEClear, plan);
+    Enable(@SBPrint, sFile != NullHandle);
+}
+
+/* Ansicht wechseln, alles neu aufbauen und zeichnen */
+static void
+ShowView(word view)
+{
+    sView = view;
+    if (sDay >= sPlan.nDays) sDay = 0;
+    if (sLess != ALL_DAY && sLess >= sPlan.nLess) sLess = 0;
+    if (view == V_PLAN && sLess == ALL_DAY) sLess = 0;
+    if (view == V_LIST) BuildList();
+    UpdateButtons();
+    Redraw();
+}
+
+/* Der Plan ist geaendert: sichern und zeigen */
+static void
+Changed(void)
+{
+    SavePlan();
+    BuildOrder();
+    if (sTool < MAX_SUBJ && !ValidSubj(sTool)) sTool = TOOL_SELECT;
+    ShowView(sView);
+}
+
+/***********************************************************************
+ *              GoWeek
+ ***********************************************************************
+ * ZWECK:       In der Kalenderwoche blaettern.
+ * PARAMETER:   dir  -1 vorige, 1 naechste, 0 heute (zeigt auch die
+ *                   Wochenansicht und waehlt den heutigen Tag)
+ ***********************************************************************/
+static void
+GoWeek(sword dir)
+{
+    if (!sFile) return;
+    if (dir == 0) {
+        sToday = Today();
+        sMonday = ShowMonday(sToday);
+        sView = V_WEEK;
+        if (sToday >= sMonday && sToday < sMonday + sPlan.nDays) sDay = sToday - sMonday;
+    } else if (dir < 0) {
+        if (sMonday > 7) sMonday -= 7;
+    } else {
+        if (sMonday < 43000) sMonday += 7;      /* bis 2097, siehe FromDay */
+    }
+    ShowView(sView);
+}
+
+/* Woche A oder B im Stundenplan zeigen */
+static void
+SwapAB(void)
+{
+    if (!sPlan.abOn) return;
+    sAB ^= 1;
+    ShowView(V_PLAN);
+}
+
+/* ---------- Stunden im Plan ---------- */
+
+/* Fach in das gewaehlte Feld setzen; NO_SUBJ = frei. Neu gezeichnet werden
+ * nur das Feld und die Fachleiste (Stundenzahl). */
+static void
+SetCell(word subj)
+{
+    SCell *c = &sPlan.cell[sAB][sDay][sLess];
+
+    if (c->subj == subj && !c->room[0]) return;
+    Remember();
+    c->subj = (byte) subj;
+    c->room[0] = 0;
+    SavePlan();
+    Enable(@SEUndo, TRUE);
+    if (!sWin) return;
+    curGs = GrCreateState(sWin);
+    PaintPalette();
+    ScreenTable();
+    DrawCell(sDay, sLess, TRUE);
+    GrDestroyState(curGs);
+    curGs = NullHandle;
+}
+
+static void
+CopyCell(void)
+{
+    if (!sFile || sView != V_PLAN) return;
+    sClip = sPlan.cell[sAB][sDay][sLess];
+    sHasClip = TRUE;
+    Enable(@SEPaste, TRUE);
+}
+
+static void
+PasteCell(void)
+{
+    if (!sFile || sView != V_PLAN || !sHasClip) return;
+    Remember();
+    sPlan.cell[sAB][sDay][sLess] = sClip;
+    Changed();
+}
+
+/* letzten Schritt am Plan zuruecknehmen; noch einmal: wiederherstellen */
+static void
+Undo(void)
+{
+    SPlan *p;
+    byte  *a, *b, x;
+    word   i;
+
+    if (!sFile || !sCanUndo) return;
+    p = MemLock(sUndo);
+    a = (byte *) p;
+    b = (byte *) &sPlan;
+    for (i = 0; i < sizeof(SPlan); i++) {       /* beide Fassungen tauschen */
+        x = a[i];
+        a[i] = b[i];
+        b[i] = x;
+    }
+    MemUnlock(sUndo);
+    if (!sPlan.abOn) sAB = 0;
+    Changed();
+}
+
+/* Entf: Stunde leeren bzw. Eintrag loeschen. Eintraege kennt "Rueck-
+ * gaengig" nicht, darum vorher die Frage. */
+static void
+DeleteSel(void)
+{
+    word n, count;
+
+    if (!sFile) return;
+    if (sView == V_PLAN) {
+        SetCell(NO_SUBJ);
+        return;
+    }
+    if (sView == V_WEEK) {
+        n = FindEntries(sMonday + sDay, (byte) sLess, &count);
+        if (!count) return;
+        if (count > 1) {                        /* mehrere: im Dialog waehlen */
+            EntryOpen(sMonday + sDay, (byte) sLess, 0);
+            return;
+        }
+        if (!Ask(@StrFrageEintrag)) return;
+        RemoveEntry(n);
+    } else {
+        if (sListSel >= sNumList || !Ask(@StrFrageEintrag)) return;
+        RemoveEntry(sList[sListSel]);
+    }
+    ShowView(sView);
+}
+
+/* Eingabetaste oder Doppelklick: Dialog zum gewaehlten Feld */
+static void
+EditSel(void)
+{
+    static SEntry e;
+    word n, first;
+
+    if (!sFile) return;
+    if (sView == V_PLAN) {
+        CellOpen();
+    } else if (sView == V_WEEK) {
+        EntryOpen(sMonday + sDay, (byte) sLess, 0);
+    } else if (sListSel < sNumList) {
+        n = sList[sListSel];
+        GetEntry(n, &e);
+        first = FindEntries(e.date, e.less, NULL);
+        EntryOpen(e.date, e.less, n - first);
+    }
+}
+
+/* gezeigte Woche in die andere kopieren */
+static void
+CopyAB(void)
+{
+    if (!sFile || !sPlan.abOn || !Ask(@StrFrageKopie)) return;
+    Remember();
+    memcpy(sPlan.cell[sAB ^ 1], sPlan.cell[sAB], sizeof(sPlan.cell[0]));
+    Changed();
+}
+
+/* gezeigte Woche leeren */
+static void
+ClearWeek(void)
+{
+    word d, l;
+
+    if (!sFile || !Ask(@StrFrageLeer)) return;
+    Remember();
+    for (d = 0; d < MAX_DAYS; d++) {
+        for (l = 0; l < MAX_LESS; l++) {
+            sPlan.cell[sAB][d][l].subj = NO_SUBJ;
+            sPlan.cell[sAB][d][l].room[0] = 0;
+        }
+    }
+    Changed();
+}
+
+/* Eintraege loeschen, die aelter als vier Wochen sind; sie stehen vorn */
+static void
+CleanUp(void)
+{
+    word n;
+
+    if (!sFile || !Ask(@StrFrageAlt)) return;
+    n = FindEntries(sToday - 28, ALL_DAY, NULL);
+    if (n) HugeArrayDelete(sFile, sPlan.entries, n, 0);
+    ShowView(sView);
+}
+
+/* Haken in der Aufgabenliste setzen oder loeschen. Die Zeile bleibt
+ * stehen, bis die Liste neu aufgebaut wird; so laesst sich ein falscher
+ * Klick gleich zuruecknehmen. */
+static void
+ToggleDone(void)
+{
+    static SEntry e;
+
+    if (sListSel >= sNumList) return;
+    GetEntry(sList[sListSel], &e);
+    e.done = !e.done;
+    PutEntry(sList[sListSel], &e);
+    Redraw();
+}
+
+/* Zeile der Aufgabenliste waehlen und in den sichtbaren Bereich holen */
+static void
+SelectRow(sword n)
+{
+    word rows = ListRows();
+
+    if (!sNumList) return;
+    if (n < 0) n = 0;
+    if (n >= (sword) sNumList) n = sNumList - 1;
+    sListSel = n;
+    if (sListSel < sListTop) sListTop = sListSel;
+    if (sListSel >= sListTop + rows) sListTop = sListSel - rows + 1;
+    Redraw();
+}
+
+/***********************************************************************
+ *              HandleClick
+ ***********************************************************************
+ * ZWECK:       Mausklick auswerten.
+ * AUFGERUFEN:  MSG_META_START_SELECT
+ * PARAMETER:   x, y  Bildpunkt in der Ansicht
+ *              dbl   zweiter Klick eines Doppelklicks
+ * VORGEHEN:    Plan: In der Fachleiste ein Werkzeug waehlen, im Plan damit
+ *              arbeiten. Woche: Feld waehlen, Doppelklick oeffnet es.
+ *              Liste: Kaestchen abhaken, Zeile waehlen oder oeffnen.
+ ***********************************************************************/
+static void
+HandleClick(sword x, sword y, Boolean dbl)
+{
+    word d, l, i;
+
+    if (sView == V_LIST) {
+        if (y < HDR_H + 20) return;
+        i = sListTop + (word) ((y - HDR_H - 20) / LIST_ROW);
+        if (i >= sNumList) return;
+        SelectRow(i);
+        if (x < ListX(0, sW, 1)) ToggleDone();
+        else if (dbl) EditSel();
+        return;
+    }
+    if (sView == V_PLAN && x < PAL_W) {
+        i = PalHit(x, y);
+        if (i == 0xffff) return;
+        sTool = PalTool(i);
+        if (dbl && i >= PAL_TOOLS) {            /* Doppelklick: Fach aendern */
+            sDlgSubj = sTool;
+            @send process::MSG_SP_SUBJ_OPEN();
+        }
+        curGs = GrCreateState(sWin);
+        PaintPalette();
+        GrDestroyState(curGs);
+        curGs = NullHandle;
+        return;
+    }
+    ScreenTable();
+    if (!HitTable(x, y, &d, &l)) return;
+    if (d != sDay || l != sLess) SelectCell(d, l);
+    if (sView == V_PLAN && sTool != TOOL_SELECT) {
+        SetCell(sTool == TOOL_ERASE ? NO_SUBJ : sTool);
+    } else if (dbl) {
+        EditSel();
+    }
+}
+
+/***********************************************************************
+ *              TypeSubject
+ ***********************************************************************
+ * ZWECK:       Schnelleingabe: Buchstabe setzt das erste Fach, das damit
+ *              beginnt; noch einmal getippt das naechste.
+ * RUECKGABE:   TRUE, wenn es ein solches Fach gibt
+ ***********************************************************************/
+static Boolean
+TypeSubject(char ch)
+{
+    word i, k, start = 0, cur = sPlan.cell[sAB][sDay][sLess].subj;
+
+    ch = (char) toupper(ch);
+    if (ValidSubj(cur) && toupper(sPlan.subj[cur].name[0]) == ch) {
+        start = OrderPos(cur) + 1;
+    }
+    for (k = 0; k < sNumSubj; k++) {
+        i = sOrder[(start + k) % sNumSubj];
+        if (toupper(sPlan.subj[i].name[0]) == ch) {
+            SetCell(i);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/***********************************************************************
+ *              HandleKey
+ ***********************************************************************
+ * ZWECK:       Taste auswerten: Pfeile waehlen, Enter oeffnet, Entf
+ *              loescht, Buchstaben setzen Faecher.
+ * AUFGERUFEN:  MSG_META_KBD_CHAR
+ * PARAMETER:   ch  Zeichen, im oberen Byte die Zeichenklasse
+ * RUECKGABE:   TRUE, wenn die Taste verbraucht ist
+ ***********************************************************************/
+static Boolean
+HandleKey(word ch)
+{
+    Boolean week = sView == V_WEEK, list = sView == V_LIST;
+
+    if ((ch >> 8) != CS_CONTROL) {
+        if (list) {
+            if ((byte) ch != ' ') return FALSE;
+            ToggleDone();
+            return TRUE;
+        }
+        if (week) return FALSE;
+        if ((byte) ch == ' ') {                 /* Werkzeug anwenden */
+            if (sTool == TOOL_SELECT) return FALSE;
+            SetCell(sTool == TOOL_ERASE ? NO_SUBJ : sTool);
+            return TRUE;
+        }
+        return TypeSubject((char) ch);
+    }
+    switch ((byte) ch) {
+    case VC_ENTER:
+        EditSel();
+        return TRUE;
+    case VC_DEL:
+    case VC_BACKSPACE:
+        DeleteSel();
+        return TRUE;
+    case VC_F1:
+        HelpSendHelpNotification(HT_NORMAL_HELP, "TOC", HELP_FILE);
+        return TRUE;
+    case VC_ESCAPE:                             /* wieder nur auswaehlen */
+        if (sView != V_PLAN) return FALSE;
+        sTool = TOOL_SELECT;
+        Redraw();
+        return TRUE;
+    case VC_PREVIOUS:                           /* Bild auf */
+        if (list) SelectRow((sword) sListSel - (sword) ListRows());
+        else if (week) GoWeek(-1);
+        else SwapAB();
+        return TRUE;
+    case VC_NEXT:                               /* Bild ab */
+        if (list) SelectRow(sListSel + ListRows());
+        else if (week) GoWeek(1);
+        else SwapAB();
+        return TRUE;
+    case VC_HOME:
+        if (list) SelectRow(0);
+        else if (week) GoWeek(0);
+        else SelectCell(0, 0);
+        return TRUE;
+    case VC_END:
+        if (!list) return FALSE;
+        SelectRow(sNumList - 1);
+        return TRUE;
+    case VC_LEFT:
+        if (!list) SelectCell(sDay ? sDay - 1 : sPlan.nDays - 1, sLess);
+        return TRUE;
+    case VC_RIGHT:
+        if (!list) SelectCell(sDay + 1 < sPlan.nDays ? sDay + 1 : 0, sLess);
+        return TRUE;
+    case VC_UP:
+        if (list) SelectRow((sword) sListSel - 1);
+        else if (sLess == ALL_DAY) return TRUE;
+        else if (sLess) SelectCell(sDay, sLess - 1);
+        else if (week) SelectCell(sDay, ALL_DAY);
+        return TRUE;
+    case VC_DOWN:
+        if (list) SelectRow(sListSel + 1);
+        else if (sLess == ALL_DAY) SelectCell(sDay, 0);
+        else if (sLess + 1 < sPlan.nLess) SelectCell(sDay, sLess + 1);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* Symbol der Stundenplaene beim System anmelden */
+static void
+RegisterDocToken(void)
+{
+    TokenDefineToken(TOKEN_CHARS('S', 'T', 'P', 'D'), MANUF_ID,
+                     @SDocMonikerList, 0);
+}
+
+#pragma code_seg()

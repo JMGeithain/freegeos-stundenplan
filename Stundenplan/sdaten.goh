@@ -1,0 +1,471 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     sdaten.goh  -  Datum, Faecher, Eintraege, Dokumentdatei
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DataCode")
+
+/* ---------- Text zusammensetzen ---------- */
+
+/* Zahl an einen Text anhaengen, two: mindestens zweistellig */
+static void
+AddNum(char *d, word n, Boolean two)
+{
+    if (two && n < 10) strcat(d, "0");
+    UtilHex32ToAscii(d + strlen(d), n, UHTAF_NULL_TERMINATE);
+}
+
+/***********************************************************************
+ *              AddField
+ ***********************************************************************
+ * ZWECK:       Das n-te Feld einer Liste "a|b|c" an einen Text haengen.
+ * PARAMETER:   d  Ziel
+ *              s  Liste
+ *              n  Feldnummer ab 0
+ ***********************************************************************/
+static void
+AddField(char *d, const char *s, word n)
+{
+    while (n && *s) {
+        if (*s++ == '|') n--;
+    }
+    d += strlen(d);
+    while (*s && *s != '|') *d++ = *s++;
+    *d = 0;
+}
+
+/* Minuten seit Mitternacht als Uhrzeit anhaengen: 8:05 */
+static void
+AddTime(char *d, word min)
+{
+    AddNum(d, min / 60, FALSE);
+    strcat(d, ":");
+    AddNum(d, min % 60, TRUE);
+}
+
+/* ---------- Datum: Tage seit 1.1.1980 (ein Dienstag) ---------- */
+
+static Boolean
+IsLeap(word y)
+{
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+}
+
+static word
+MonthLen(word y, word m)
+{
+    static const byte len[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+
+    return (m == 2 && IsLeap(y)) ? 29 : len[m - 1];
+}
+
+/* Datum -> Tageszahl */
+static word
+DayNum(word y, word m, word d)
+{
+    word n = d - 1, i;
+
+    for (i = 1980; i < y; i++) n += IsLeap(i) ? 366 : 365;
+    for (i = 1; i < m; i++) n += MonthLen(y, i);
+    return n;
+}
+
+/* Tageszahl -> Datum */
+static void
+FromDay(word n, word *y, word *m, word *d)
+{
+    word len;
+
+    for (*y = 1980; n >= (len = IsLeap(*y) ? 366 : 365); (*y)++) n -= len;
+    for (*m = 1; n >= (len = MonthLen(*y, *m)); (*m)++) n -= len;
+    *d = n + 1;
+}
+
+/* Wochentag, 0 = Montag */
+static word
+WeekDay(word n)
+{
+    return (n + 1) % 7;
+}
+
+/* der Montag derselben Woche */
+static word
+MondayOf(word n)
+{
+    return n - WeekDay(n);
+}
+
+static word
+Today(void)
+{
+    TimerDateAndTime t;
+
+    TimerGetDateAndTime(&t);
+    return DayNum(t.TDAT_year, t.TDAT_month, t.TDAT_day);
+}
+
+/* Woche, die beim Start gezeigt wird: am Sonntag schon die naechste */
+static word
+ShowMonday(word today)
+{
+    return MondayOf(WeekDay(today) == 6 ? today + 1 : today);
+}
+
+/* Kalenderwoche nach DIN 1355: Es zaehlt das Jahr des Donnerstags */
+static word
+WeekNum(word monday)
+{
+    word y, m, d;
+
+    FromDay(monday + 3, &y, &m, &d);
+    return (monday + 3 - DayNum(y, 1, 1)) / 7 + 1;
+}
+
+/* Datum anhaengen: 21.12. oder 21.12.2026 */
+static void
+AddDate(char *t, word n, Boolean year)
+{
+    word y, m, d;
+
+    FromDay(n, &y, &m, &d);
+    AddNum(t, d, FALSE);
+    strcat(t, ".");
+    AddNum(t, m, FALSE);
+    strcat(t, ".");
+    if (year) AddNum(t, y, FALSE);
+}
+
+/* Woche A (0) oder B (1) zu einem Montag */
+static word
+WeekAB(word monday)
+{
+    return sPlan.abOn ? ((monday + 1) / 7 + sPlan.abShift) & 1 : 0;
+}
+
+/* ---------- Faecher ---------- */
+
+/* gibt es das Fach (noch)? */
+static Boolean
+ValidSubj(word s)
+{
+    return s < MAX_SUBJ && sPlan.subj[s].name[0] != 0;
+}
+
+/***********************************************************************
+ *              BuildOrder
+ ***********************************************************************
+ * ZWECK:       sOrder und sNumSubj neu aufbauen: alle Faecher nach
+ *              Namen sortiert, bei gleichem Namen nach Lehrer oder Klasse.
+ ***********************************************************************/
+static void
+BuildOrder(void)
+{
+    word  i, k;
+    sword c;
+
+    sNumSubj = 0;
+    for (i = 0; i < MAX_SUBJ; i++) {
+        if (!ValidSubj(i)) continue;
+        for (k = sNumSubj; k > 0; k--) {        /* einsortieren */
+            SSubject *a = &sPlan.subj[sOrder[k - 1]], *b = &sPlan.subj[i];
+
+            c = LocalCmpStrings(a->name, b->name, 0);
+            if (c == 0) c = LocalCmpStrings(a->who, b->who, 0);
+            if (c <= 0) break;
+            sOrder[k] = sOrder[k - 1];
+        }
+        sOrder[k] = (byte) i;
+        sNumSubj++;
+    }
+}
+
+/* Zeile eines Fachs in sOrder */
+static word
+OrderPos(word subj)
+{
+    word i;
+
+    for (i = 0; i < sNumSubj; i++) {
+        if (sOrder[i] == subj) return i;
+    }
+    return 0;
+}
+
+/* Wochenstunden eines Fachs; bei A/B-Wochen in der gezeigten Woche */
+static word
+CountSubj(word subj)
+{
+    word d, l, n = 0;
+
+    for (d = 0; d < sPlan.nDays; d++) {
+        for (l = 0; l < sPlan.nLess; l++) {
+            if (sPlan.cell[sAB][d][l].subj == subj) n++;
+        }
+    }
+    return n;
+}
+
+/* Raum einer Stunde: eigener oder der uebliche des Fachs */
+static const char *
+CellRoom(const SCell *c)
+{
+    if (c->room[0]) return c->room;
+    return ValidSubj(c->subj) ? sPlan.subj[c->subj].room : "";
+}
+
+/* ---------- Kopfblock der Datei ---------- */
+
+/* sPlan aus der Datei lesen */
+static void
+LoadPlan(void)
+{
+    MemHandle mh;
+    SPlan    *p = VMLock(sFile, VMGetMapBlock(sFile), &mh);
+
+    sPlan = *p;
+    VMUnlock(mh);
+    if (!sPlan.abOn) sAB = 0;
+    BuildOrder();
+}
+
+/* sPlan in die Datei schreiben; VMDirty meldet dem Dokument die Aenderung */
+static void
+SavePlan(void)
+{
+    MemHandle mh;
+    SPlan    *p = VMLock(sFile, VMGetMapBlock(sFile), &mh);
+
+    *p = sPlan;
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+/* Stand vor einer Aenderung fuer "Rueckgaengig" merken */
+static void
+Remember(void)
+{
+    *(SPlan *) MemLock(sUndo) = sPlan;
+    MemUnlock(sUndo);
+    sCanUndo = TRUE;
+}
+
+/***********************************************************************
+ *              CalcTimes
+ ***********************************************************************
+ * ZWECK:       Zeiten aller Stunden aus dem Beginn der ersten ausrechnen.
+ * PARAMETER:   from, to       Zeiten; from[0] ist vorgegeben
+ *              len            Dauer einer Stunde
+ *              p0             kleine Pause
+ *              p2, p4, p6     Pause nach der 2., 4. und 6. Stunde
+ ***********************************************************************/
+static void
+CalcTimes(word *from, word *to, word len, word p0, word p2, word p4, word p6)
+{
+    word i, t = from[0];
+
+    for (i = 0; i < MAX_LESS; i++) {
+        from[i] = t;
+        to[i] = t + len;
+        t += len + (i == 1 ? p2 : i == 3 ? p4 : i == 5 ? p6 : p0);
+    }
+}
+
+/***********************************************************************
+ *              InitFile
+ ***********************************************************************
+ * ZWECK:       Neue Dokumentdatei fuellen: leerer Plan mit den ueblichen
+ *              Faechern und Zeiten, leeres Huge Array fuer die Eintraege.
+ * PARAMETER:   file  die neue Datei
+ ***********************************************************************/
+static void
+InitFile(VMFileHandle file)
+{
+    static char t[8];
+    MemHandle   mh;
+    VMBlockHandle vb = VMAlloc(file, sizeof(SPlan), 0);
+    SPlan      *p;
+    const char *v = STR(@StrVorgabe);
+    word        i, d, l, y, m, day;
+
+    VMSetMapBlock(file, vb);
+    p = VMLock(file, vb, &mh);
+    memset(p, 0, sizeof(SPlan));
+    p->role = ROLE_PUPIL;
+    p->nDays = 5;
+    p->nLess = 8;
+    strcpy(p->title, STR(@StrTitel));
+
+    /* Schuljahr: beginnt im August */
+    FromDay(Today(), &y, &m, &day);
+    if (m < 8) y--;
+    AddNum(p->year, y, FALSE);
+    strcat(p->year, "/");
+    AddNum(p->year, (y + 1) % 100, TRUE);
+
+    /* die jetzige Woche soll Woche A sein, falls es spaeter zwei gibt */
+    p->abShift = ((ShowMonday(Today()) + 1) / 7) & 1;
+
+    p->from[0] = 8 * 60;
+    CalcTimes(p->from, p->to, 45, 5, 20, 15, 10);
+
+    /* je Fach drei Felder: Name, Kuerzel, Farbe */
+    for (i = 0; i < MAX_SUBJ; i++) {
+        AddField(p->subj[i].name, v, i * 3);
+        AddField(p->subj[i].abbr, v, i * 3 + 1);
+        t[0] = 0;
+        AddField(t, v, i * 3 + 2);
+        p->subj[i].color = (byte) (t[0] ? t[1] ? 10 + t[1] - '0' : t[0] - '0' : 0);
+    }
+    for (i = 0; i < NUM_WEEKS; i++) {
+        for (d = 0; d < MAX_DAYS; d++) {
+            for (l = 0; l < MAX_LESS; l++) p->cell[i][d][l].subj = NO_SUBJ;
+        }
+    }
+    p->entries = HugeArrayCreate(file, sizeof(SEntry), 0);
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+/* ---------- Eintraege der Kalenderwochen ---------- */
+
+static word
+NumEntries(void)
+{
+    return (word) HugeArrayGetCount(sFile, sPlan.entries);
+}
+
+/* Eintrag n nach e kopieren */
+static void
+GetEntry(word n, SEntry *e)
+{
+    SEntry *p;
+    word    size;
+
+    HugeArrayLock(sFile, sPlan.entries, n, (void **) &p, &size);
+    *e = *p;
+    HugeArrayUnlock(p);
+}
+
+/* Reihenfolge: Datum, dann Stunde; ganztaegige stehen vorn */
+static dword
+EntryKey(word date, byte less)
+{
+    return ((dword) date << 8) | (byte) (less + 1);     /* ALL_DAY + 1 = 0 */
+}
+
+/***********************************************************************
+ *              FindEntries
+ ***********************************************************************
+ * ZWECK:       Eintraege einer Stunde suchen (binaer, sie sind sortiert).
+ * PARAMETER:   date, less  Tag und Stunde
+ *              count       hierhin die Anzahl, NULL = nicht noetig
+ * RUECKGABE:   Nummer des ersten; ohne Treffer die Stelle zum Einfuegen
+ ***********************************************************************/
+static word
+FindEntries(word date, byte less, word *count)
+{
+    static SEntry e;
+    dword key = EntryKey(date, less);
+    word  lo = 0, hi = NumEntries(), n = hi, mid;
+
+    while (lo < hi) {
+        mid = (lo + hi) / 2;
+        GetEntry(mid, &e);
+        if (EntryKey(e.date, e.less) < key) lo = mid + 1;
+        else hi = mid;
+    }
+    if (count) {
+        for (mid = lo; mid < n; mid++) {
+            GetEntry(mid, &e);
+            if (EntryKey(e.date, e.less) != key) break;
+        }
+        *count = mid - lo;
+    }
+    return lo;
+}
+
+/* Eintrag hinter die anderen derselben Stunde einfuegen */
+static Boolean
+InsertEntry(const SEntry *e)
+{
+    word n, count;
+
+    if (NumEntries() >= MAX_ENTRY) return FALSE;
+    n = FindEntries(e->date, e->less, &count) + count;
+    if (n >= NumEntries()) HugeArrayAppend(sFile, sPlan.entries, 1, e);
+    else HugeArrayInsert(sFile, sPlan.entries, 1, n, e);
+    return TRUE;
+}
+
+static void
+RemoveEntry(word n)
+{
+    HugeArrayDelete(sFile, sPlan.entries, 1, n);
+}
+
+/* Eintrag n durch e ersetzen; Datum und Stunde muessen gleich sein */
+static void
+PutEntry(word n, const SEntry *e)
+{
+    HugeArrayReplace(sFile, sPlan.entries, 1, n, e);
+}
+
+/***********************************************************************
+ *              BuildList
+ ***********************************************************************
+ * ZWECK:       Aufgabenliste zusammenstellen (sList, sNumList).
+ * VORGEHEN:    Offen sind: Hausaufgaben ohne Haken, auch ueberfaellige;
+ *              Arbeiten und Termine ohne Haken ab heute. Unterrichtsthemen
+ *              und Ausfall stehen nur unter "Alle Eintraege".
+ ***********************************************************************/
+static void
+BuildList(void)
+{
+    static SEntry e;
+    word i, n;
+
+    sNumList = 0;
+    if (!sFile) return;
+    n = NumEntries();
+    for (i = 0; i < n && sNumList < MAX_ENTRY; i++) {
+        if (sFilter == LIST_OPEN) {
+            GetEntry(i, &e);
+            if (e.done || e.kind == K_TOPIC || e.kind == K_CANCEL) continue;
+            if (e.kind != K_HOMEWORK && e.date < sToday) continue;
+        }
+        sList[sNumList++] = i;
+    }
+    if (sListSel >= sNumList) sListSel = sNumList ? sNumList - 1 : 0;
+}
+
+/***********************************************************************
+ *              NextLesson
+ ***********************************************************************
+ * ZWECK:       Naechste Stunde desselben Fachs suchen, fruehestens am
+ *              folgenden Tag (Doppelstunden zaehlen als eine).
+ * PARAMETER:   subj         Fach
+ *              date, less   ab diesem Tag; hierhin das Ergebnis
+ * RUECKGABE:   TRUE, wenn in den naechsten vier Wochen eine kommt
+ ***********************************************************************/
+static Boolean
+NextLesson(word subj, word *date, byte *less)
+{
+    word d, l, i, wd;
+
+    for (i = 0, d = *date + 1; i < 28; i++, d++) {
+        wd = WeekDay(d);
+        if (wd >= sPlan.nDays) continue;
+        for (l = 0; l < sPlan.nLess; l++) {
+            if (sPlan.cell[WeekAB(MondayOf(d))][wd][l].subj == subj) {
+                *date = d;
+                *less = (byte) l;
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+#pragma code_seg()

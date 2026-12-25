@@ -1,0 +1,622 @@
+/***********************************************************************
+ *
+ *  PROJEKT:   Stundenplan 1.0 fuer FreeGEOS
+ *  DATEI:     sfenster.goh  -  Dialoge fuellen und auslesen
+ *
+ *  Die Objekte stehen in sdialog.goh. Muster: XxxOpen() fuellt die Felder
+ *  und oeffnet das Fenster, XxxApply() liest sie aus und aendert den Plan.
+ *
+ ***********************************************************************/
+
+#pragma code_seg("DialogCode")
+
+/* Fenster zeigen bzw. schliessen */
+static void
+ShowDialog(optr dlg)
+{
+    @send dlg::MSG_GEN_INTERACTION_INITIATE();
+}
+static void
+HideDialog(optr dlg)
+{
+    @send dlg::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
+}
+
+static void
+CloseDialogs(void)
+{
+    HideDialog(@SSetupDialog);
+    HideDialog(@STimeDialog);
+    HideDialog(@SSubjDialog);
+    HideDialog(@SCellDialog);
+    HideDialog(@SEntryDialog);
+}
+
+/* Textfeld setzen und auslesen. Die Laenge begrenzt schon das Feld
+ * (GTXI_maxLength). */
+static void
+SetText(optr o, const char *s)
+{
+    @call o::MSG_VIS_TEXT_REPLACE_ALL_PTR(s, 0);
+}
+static void
+GetText(optr o, char *d, word max)
+{
+    if (@call o::MSG_VIS_TEXT_GET_TEXT_SIZE() < max) {
+        @call o::MSG_VIS_TEXT_GET_ALL_PTR(d);
+    }
+}
+
+static void
+SetNum(optr o, word n)
+{
+    @call o::MSG_GEN_VALUE_SET_INTEGER_VALUE(n, FALSE);
+}
+static word
+GetNum(optr o)
+{
+    return IntegerOf(@call o::MSG_GEN_VALUE_GET_VALUE());
+}
+static void
+SetItem(optr o, word id)
+{
+    @call o::MSG_GEN_ITEM_GROUP_SET_SINGLE_SELECTION(id, FALSE);
+}
+static word
+GetItem(optr o)
+{
+    return @call o::MSG_GEN_ITEM_GROUP_GET_SELECTION();
+}
+static void
+SetBool(optr o, Boolean on)
+{
+    @call o::MSG_GEN_BOOLEAN_GROUP_SET_GROUP_STATE(on ? 1 : 0, 0);
+}
+static Boolean
+GetBool(optr o)
+{
+    return (@call o::MSG_GEN_BOOLEAN_GROUP_GET_SELECTED_BOOLEANS() & 1) != 0;
+}
+
+/* Liste mit n Zeilen neu aufbauen und eine Zeile waehlen. Danach fragt sie
+ * jede sichtbare Zeile mit ihrer queryMsg ab. */
+static void
+SetList(optr o, word n, word sel)
+{
+    @call o::MSG_GEN_DYNAMIC_LIST_INITIALIZE(n);
+    if (sel < n) SetItem(o, sel);
+}
+
+/* ---------- Plan einrichten ---------- */
+
+static void
+SetupOpen(void)
+{
+    if (!sFile) return;
+    SetItem(@SSeRole, sPlan.role);
+    SetText(@SSeTitle, sPlan.title);
+    SetText(@SSeOwner, sPlan.owner);
+    SetText(@SSeYear, sPlan.year);
+    SetItem(@SSeDays, sPlan.nDays);
+    SetNum(@SSeLess, sPlan.nLess);
+    SetBool(@SSeAB, sPlan.abOn);
+    SetItem(@SSeThis, ((ShowMonday(sToday) + 1) / 7 + sPlan.abShift) & 1);
+    ShowDialog(@SSetupDialog);
+}
+
+/* steht in Woche ab (0 = A) noch gar nichts? */
+static Boolean
+WeekEmpty(word ab)
+{
+    word d, l;
+
+    for (d = 0; d < MAX_DAYS; d++) {
+        for (l = 0; l < MAX_LESS; l++) {
+            if (ValidSubj(sPlan.cell[ab][d][l].subj)) return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static void
+SetupApply(void)
+{
+    if (!sFile) return;
+    Remember();
+    sPlan.role = GetItem(@SSeRole);
+    GetText(@SSeTitle, sPlan.title, TITLE_LEN);
+    GetText(@SSeOwner, sPlan.owner, TITLE_LEN);
+    GetText(@SSeYear, sPlan.year, YEAR_LEN);
+    sPlan.nDays = GetItem(@SSeDays);
+    if (sPlan.nDays != 6) sPlan.nDays = 5;
+    sPlan.nLess = GetNum(@SSeLess);
+    if (GetBool(@SSeAB) && !sPlan.abOn && WeekEmpty(1)) {
+        /* Woche B faengt als Kopie von A an, meist weicht sie nur in
+         * wenigen Stunden ab */
+        memcpy(sPlan.cell[1], sPlan.cell[0], sizeof(sPlan.cell[0]));
+    }
+    sPlan.abOn = GetBool(@SSeAB);
+    /* so verschieben, dass die jetzige Woche den gewaehlten Buchstaben hat */
+    sPlan.abShift = ((ShowMonday(sToday) + 1) / 7 + GetItem(@SSeThis)) & 1;
+    sAB = WeekAB(sMonday);
+    Changed();
+}
+
+/* ---------- Stundenzeiten ---------- */
+
+/* Zeile der Liste: "1.  8:00 - 8:45" */
+static void
+TimeQuery(optr list, word item)
+{
+    static char t[24];
+
+    if (item >= MAX_LESS) return;
+    t[0] = 0;
+    AddNum(t, item + 1, FALSE);
+    strcat(t, ".  ");
+    AddTime(t, sDlgFrom[item]);
+    strcat(t, " \320 ");
+    AddTime(t, sDlgTo[item]);
+    @call list::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, t);
+}
+
+/* Felder der gewaehlten Stunde uebernehmen */
+static void
+TimeStore(void)
+{
+    sDlgFrom[sDlgLess] = GetNum(@STiFH) * 60 + GetNum(@STiFM);
+    sDlgTo[sDlgLess] = GetNum(@STiTH) * 60 + GetNum(@STiTM);
+    TimeQuery(@STiList, sDlgLess);
+}
+
+/* Stunde waehlen, ihre Zeiten in die Felder */
+static void
+TimeSelect(word less)
+{
+    if (less >= sPlan.nLess) return;
+    sDlgLess = less;
+    SetNum(@STiFH, sDlgFrom[less] / 60);
+    SetNum(@STiFM, sDlgFrom[less] % 60);
+    SetNum(@STiTH, sDlgTo[less] / 60);
+    SetNum(@STiTM, sDlgTo[less] % 60);
+}
+
+static void
+TimeOpen(void)
+{
+    if (!sFile) return;
+    memcpy(sDlgFrom, sPlan.from, sizeof(sDlgFrom));
+    memcpy(sDlgTo, sPlan.to, sizeof(sDlgTo));
+    SetList(@STiList, sPlan.nLess, 0);
+    TimeSelect(0);
+    SetNum(@STiLen, sPlan.to[0] - sPlan.from[0]);
+    ShowDialog(@STimeDialog);
+}
+
+/* "Berechnen": alle Zeiten aus Beginn, Dauer und Pausen */
+static void
+TimeCalc(void)
+{
+    if (!sFile) return;
+    if (sDlgLess == 0) TimeStore();             /* neuer Beginn der 1. Stunde */
+    CalcTimes(sDlgFrom, sDlgTo, GetNum(@STiLen), GetNum(@STiP0),
+              GetNum(@STiP2), GetNum(@STiP4), GetNum(@STiP6));
+    SetList(@STiList, sPlan.nLess, sDlgLess);
+    TimeSelect(sDlgLess);
+}
+
+/* OK: pruefen und uebernehmen; bei einem Fehler bleibt das Fenster offen */
+static void
+TimeApply(void)
+{
+    word i;
+
+    if (!sFile) return;
+    TimeStore();
+    for (i = 0; i < sPlan.nLess; i++) {
+        if (sDlgTo[i] <= sDlgFrom[i] || sDlgTo[i] >= 24 * 60 ||
+            (i && sDlgFrom[i] < sDlgTo[i - 1])) {
+            SetItem(@STiList, i);
+            TimeSelect(i);
+            Tell(@StrZeitFehler);
+            return;
+        }
+    }
+    Remember();
+    memcpy(sPlan.from, sDlgFrom, sizeof(sDlgFrom));
+    memcpy(sPlan.to, sDlgTo, sizeof(sDlgTo));
+    HideDialog(@STimeDialog);
+    Changed();
+}
+
+/* ---------- Faecher ---------- */
+
+/***********************************************************************
+ *              SubjQuery
+ ***********************************************************************
+ * ZWECK:       Zeile einer Fachliste liefern: Name, dahinter Lehrer oder
+ *              Klasse.
+ * PARAMETER:   list, item  Liste und Zeile
+ *              skip        1: Zeile 0 ist "(frei)" (Dialog "Stunde")
+ ***********************************************************************/
+static void
+SubjQuery(optr list, word item, word skip)
+{
+    static char t[NAME_LEN + WHO_LEN + 4];
+    SSubject   *s;
+
+    t[0] = 0;
+    if (item < skip) {
+        strcat(t, STR(@StrFrei));
+    } else {
+        if (item - skip >= sNumSubj) return;
+        s = &sPlan.subj[sOrder[item - skip]];
+        strcat(t, s->name);
+        if (s->who[0]) {
+            strcat(t, ", ");
+            strcat(t, s->who);
+        }
+    }
+    @call list::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, t);
+}
+
+/* Felder mit dem Fach sDlgSubj fuellen */
+static void
+SubjFields(void)
+{
+    SSubject *s = &sPlan.subj[sDlgSubj];
+
+    SetText(@SSuName, s->name);
+    SetText(@SSuAbbr, s->abbr);
+    SetText(@SSuWho, s->who);
+    SetText(@SSuRoom, s->room);
+    SetItem(@SSuColor, s->color);
+}
+
+static void
+SubjOpen(void)
+{
+    static char t[16];
+
+    if (!sFile) return;
+    if (!ValidSubj(sDlgSubj)) sDlgSubj = sNumSubj ? sOrder[0] : 0;
+    t[0] = 0;
+    AddField(t, STR(@StrWer), sPlan.role);
+    @call SSuWho::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(t, VUM_NOW);
+    SetList(@SSuList, sNumSubj, OrderPos(sDlgSubj));
+    SubjFields();
+    ShowDialog(@SSubjDialog);
+}
+
+/***********************************************************************
+ *              SubjStore
+ ***********************************************************************
+ * ZWECK:       Felder in das Fach sDlgSubj uebernehmen, wenn sich etwas
+ *              geaendert hat. Ohne Namen bleibt der alte stehen, denn ein
+ *              leerer Name bedeutet "freier Platz".
+ ***********************************************************************/
+static void
+SubjStore(void)
+{
+    static SSubject n;
+    SSubject *s;
+
+    if (!sFile || !ValidSubj(sDlgSubj)) return;
+    s = &sPlan.subj[sDlgSubj];
+    n = *s;
+    GetText(@SSuName, n.name, NAME_LEN);
+    GetText(@SSuAbbr, n.abbr, ABBR_LEN);
+    GetText(@SSuWho, n.who, WHO_LEN);
+    GetText(@SSuRoom, n.room, ROOM_LEN);
+    n.color = (byte) GetItem(@SSuColor);
+    if (n.color >= NUM_COLORS) n.color = 0;
+    if (!n.name[0]) strcpy(n.name, s->name);
+    if (!strcmp(n.name, s->name) && !strcmp(n.abbr, s->abbr) &&
+        !strcmp(n.who, s->who) && !strcmp(n.room, s->room) &&
+        n.color == s->color) return;
+    Remember();
+    *s = n;
+    Changed();
+    SetList(@SSuList, sNumSubj, OrderPos(sDlgSubj));
+}
+
+/* anderes Fach gewaehlt: Aenderungen am bisherigen nicht verlieren */
+static void
+SubjSelect(word item)
+{
+    word id;
+
+    if (item >= sNumSubj) return;
+    id = sOrder[item];                          /* vor dem Umsortieren */
+    SubjStore();
+    sDlgSubj = id;
+    SetItem(@SSuList, OrderPos(id));
+    SubjFields();
+}
+
+static void
+SubjNew(void)
+{
+    static SEntry e;
+    word i, k, n;
+
+    if (!sFile) return;
+    SubjStore();
+    for (i = 0; i < MAX_SUBJ && ValidSubj(i); i++) ;
+    if (i == MAX_SUBJ) {
+        Tell(@StrFachVoll);
+        return;
+    }
+    Remember();
+    /* Der Platz kann einem geloeschten Fach gehoert haben: Alte Eintraege
+     * duerfen nicht ploetzlich das neue Fach zeigen */
+    n = NumEntries();
+    for (k = 0; k < n; k++) {
+        GetEntry(k, &e);
+        if (e.subj != i) continue;
+        e.subj = NO_SUBJ;
+        PutEntry(k, &e);
+    }
+    memset(&sPlan.subj[i], 0, sizeof(SSubject));
+    strcpy(sPlan.subj[i].name, STR(@StrNeuFach));
+    sPlan.subj[i].color = (byte) (i % NUM_COLORS);
+    sDlgSubj = i;
+    Changed();
+    SetList(@SSuList, sNumSubj, OrderPos(i));
+    SubjFields();
+    @send SSuName::MSG_META_GRAB_FOCUS_EXCL();
+    @send SSuName::MSG_VIS_TEXT_SELECT_ALL();
+}
+
+/* Fach loeschen; seine Stunden im Plan werden frei */
+static void
+SubjDelete(void)
+{
+    word w, d, l;
+
+    if (!sFile || !ValidSubj(sDlgSubj) || !Ask(@StrFrageFach)) return;
+    Remember();
+    for (w = 0; w < NUM_WEEKS; w++) {
+        for (d = 0; d < MAX_DAYS; d++) {
+            for (l = 0; l < MAX_LESS; l++) {
+                SCell *c = &sPlan.cell[w][d][l];
+
+                if (c->subj != sDlgSubj) continue;
+                c->subj = NO_SUBJ;
+                c->room[0] = 0;
+            }
+        }
+    }
+    sPlan.subj[sDlgSubj].name[0] = 0;
+    Changed();
+    if (sNumSubj) sDlgSubj = sOrder[0];
+    SetList(@SSuList, sNumSubj, 0);
+    SubjFields();
+}
+
+/* ---------- Stunde bearbeiten ---------- */
+
+static void
+CellOpen(void)
+{
+    static char t[40];
+    SCell *c = &sPlan.cell[sAB][sDay][sLess];
+
+    t[0] = 0;
+    AddField(t, STR(@StrTage), sDay);
+    strcat(t, ", ");
+    AddNum(t, sLess + 1, FALSE);
+    strcat(t, STR(@StrStunde));
+    if (sPlan.abOn) {
+        strcat(t, ", ");
+        AddField(t, STR(@StrWocheAB), sAB);
+    }
+    @call SCeWhere::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(t, VUM_NOW);
+    SetList(@SCeList, sNumSubj + 1, ValidSubj(c->subj) ? OrderPos(c->subj) + 1 : 0);
+    SetText(@SCeRoom, c->room);
+    ShowDialog(@SCellDialog);
+}
+
+static void
+CellApply(void)
+{
+    SCell *c;
+    word   item = GetItem(@SCeList);
+
+    if (!sFile || sView != V_PLAN) return;
+    Remember();
+    c = &sPlan.cell[sAB][sDay][sLess];
+    c->room[0] = 0;
+    if (item == 0 || item > sNumSubj) {
+        c->subj = NO_SUBJ;
+    } else {
+        c->subj = sOrder[item - 1];
+        GetText(@SCeRoom, c->room, ROOM_LEN);
+    }
+    Changed();
+}
+
+/* ---------- Eintrag in der Kalenderwoche ---------- */
+
+/* Fach, das am Tag date in der Stunde less im Plan steht */
+static byte
+SubjAt(word date, byte less)
+{
+    word d = WeekDay(date);
+
+    if (less == ALL_DAY || less >= sPlan.nLess || d >= sPlan.nDays) return NO_SUBJ;
+    return sPlan.cell[WeekAB(MondayOf(date))][d][less].subj;
+}
+
+/* Zeile der Liste: Text des Eintrags; die letzte ist "(neuer Eintrag)" */
+static void
+EntryQuery(optr list, word item)
+{
+    static SEntry e;
+    static char   t[TEXT_LEN];
+
+    t[0] = 0;
+    if (item < sDlgCount) {
+        GetEntry(sDlgFirst + item, &e);
+        strcat(t, e.text);
+        if (!t[0]) AddField(t, STR(@StrArten), e.kind);
+    } else {
+        strcat(t, STR(@StrNeu));
+    }
+    @call list::MSG_GEN_DYNAMIC_LIST_REPLACE_ITEM_TEXT(item, t);
+}
+
+/* Ueberschrift: Montag, 21.12.2026, 3. Stunde, Mathematik */
+static void
+EntryWhere(void)
+{
+    static char t[80];
+    byte s = SubjAt(sDlgDate, sDlgHour);
+
+    t[0] = 0;
+    AddField(t, STR(@StrTage), WeekDay(sDlgDate));
+    strcat(t, ", ");
+    AddDate(t, sDlgDate, TRUE);
+    strcat(t, ", ");
+    if (sDlgHour == ALL_DAY) {
+        strcat(t, STR(@StrGanzer));
+    } else {
+        AddNum(t, sDlgHour + 1, FALSE);
+        strcat(t, STR(@StrStunde));
+    }
+    if (ValidSubj(s)) {
+        strcat(t, ", ");
+        strcat(t, sPlan.subj[s].name);
+    }
+    @call SEnWhere::MSG_GEN_REPLACE_VIS_MONIKER_TEXT(t, VUM_NOW);
+}
+
+/* Eintrag in die Felder holen; ein neuer ist beim Schueler zuerst eine
+ * Hausaufgabe, beim Lehrer ein Unterrichtsthema, ganztaegig ein Termin */
+static void
+EntrySelect(word item)
+{
+    static SEntry e;
+
+    if (!sFile) return;
+    sDlgItem = item;
+    if (item < sDlgCount) {
+        GetEntry(sDlgFirst + item, &e);
+    } else {
+        e.kind = sDlgHour == ALL_DAY ? K_DATE :
+                 sPlan.role == ROLE_TEACHER ? K_TOPIC : K_HOMEWORK;
+        e.done = FALSE;
+        e.text[0] = 0;
+    }
+    SetItem(@SEnKind, e.kind);
+    SetBool(@SEnDone, e.done);
+    SetText(@SEnText, e.text);
+    Enable(@SEnDel, item < sDlgCount);
+}
+
+/***********************************************************************
+ *              EntryOpen
+ ***********************************************************************
+ * ZWECK:       Dialog "Eintrag" fuer eine Stunde oeffnen.
+ * PARAMETER:   date, less  Tag und Stunde (ALL_DAY = ganzer Tag)
+ *              item        welcher Eintrag dieser Stunde gewaehlt ist
+ ***********************************************************************/
+static void
+EntryOpen(word date, byte less, word item)
+{
+    sDlgDate = date;
+    sDlgHour = less;
+    sDlgFirst = FindEntries(date, less, &sDlgCount);
+    if (item > sDlgCount) item = sDlgCount;
+    EntryWhere();
+    SetList(@SEnList, sDlgCount + 1, item);
+    EntrySelect(item);
+    Enable(@SEnNext, ValidSubj(SubjAt(date, less)));
+    ShowDialog(@SEntryDialog);
+    @send SEnText::MSG_META_GRAB_FOCUS_EXCL();
+}
+
+/***********************************************************************
+ *              EntryNext
+ ***********************************************************************
+ * ZWECK:       "Zur naechsten Stunde des Fachs": Hausaufgaben schreibt man
+ *              heute auf, faellig sind sie beim naechsten Mal. Ein schon
+ *              gespeicherter Eintrag wird beim Speichern verschoben.
+ * VORGEHEN:    sDlgDate und sDlgHour auf die neue Stunde stellen. Die Liste
+ *              und sDlgItem gelten weiter fuer die alte.
+ ***********************************************************************/
+static void
+EntryNext(void)
+{
+    word date = sDlgDate;
+    byte less = sDlgHour, s;
+
+    if (!sFile) return;
+    s = SubjAt(date, less);
+    if (!ValidSubj(s)) return;
+    if (!NextLesson(s, &date, &less)) {
+        Tell(@StrKeinFach);
+        return;
+    }
+    sDlgDate = date;
+    sDlgHour = less;
+    EntryWhere();
+}
+
+/* Nach dem Speichern oder Loeschen: die Woche des Eintrags zeigen */
+static void
+EntryDone(void)
+{
+    if (sView == V_WEEK) {
+        sMonday = MondayOf(sDlgDate);
+        sDay = WeekDay(sDlgDate);
+        sLess = sDlgHour;
+    }
+    ShowView(sView);
+}
+
+static void
+EntryApply(void)
+{
+    static SEntry e, old;
+
+    if (!sFile) return;
+    memset(&e, 0, sizeof(e));
+    e.date = sDlgDate;
+    e.less = sDlgHour;
+    e.kind = (byte) GetItem(@SEnKind);
+    if (e.kind >= NUM_KINDS) e.kind = K_DATE;
+    e.done = (byte) GetBool(@SEnDone);
+    e.subj = SubjAt(sDlgDate, sDlgHour);
+    GetText(@SEnText, e.text, TEXT_LEN);
+    if (sDlgItem < sDlgCount) {                 /* vorhandener Eintrag */
+        GetEntry(sDlgFirst + sDlgItem, &old);
+        if (old.date == e.date && old.less == e.less) {
+            /* gleiche Stunde: Fach behalten, auch wenn der Plan sich
+             * inzwischen geaendert hat */
+            if (ValidSubj(old.subj)) e.subj = old.subj;
+            PutEntry(sDlgFirst + sDlgItem, &e);
+        } else {
+            RemoveEntry(sDlgFirst + sDlgItem);
+            InsertEntry(&e);
+        }
+    } else {
+        /* neu und leer: nur Arbeit und Ausfall sagen auch ohne Text etwas */
+        if (!e.text[0] && e.kind != K_CANCEL && e.kind != K_TEST) return;
+        if (!InsertEntry(&e)) {
+            Tell(@StrVoll);
+            return;
+        }
+    }
+    EntryDone();
+}
+
+static void
+EntryDelete(void)
+{
+    if (!sFile || sDlgItem >= sDlgCount) return;
+    RemoveEntry(sDlgFirst + sDlgItem);
+    EntryDone();
+}
+
+#pragma code_seg()
