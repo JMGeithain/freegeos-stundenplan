@@ -190,6 +190,10 @@ ListRows(void)
     return (word) ((sH - HDR_H - 20) / LIST_ROW);
 }
 
+/* Aufgabenliste: Kopfleiste mit Stand von heute, Spaltenkopf und
+ * die sichtbaren Zeilen ab sListTop. Darunter wird der Rest
+ * weiss gefuellt, damit keine alten Zeilen stehen bleiben; bei
+ * leerer Liste steht dort, wie Eintraege entstehen. */
 static void
 PaintList(void)
 {
@@ -221,6 +225,9 @@ PaintAll(void)
 {
     static char l[TITLE_LEN * 2 + 8], r[TITLE_LEN + YEAR_LEN + 8];
 
+    /* Ohne Dokument nur der Hinweis, wie man einen Plan anlegt.
+     * Sonst je nach Ansicht Liste oder Tabelle; die Fachleiste
+     * gibt es nur im Stundenplan, nicht in der Kalenderwoche. */
     if (!sFile) {
         Fill(&cWhite, 0, 0, sW, sH);
         PText(&cGray);
@@ -244,6 +251,9 @@ PaintAll(void)
 }
 
 /* sofort neu zeichnen, ohne das Fenster vorher zu loeschen */
+/* Sofort neu zeichnen: eigener Grafikzustand aufs Fenster, alles
+ * malen, Zustand wieder freigeben. Ohne offenes Fenster (sWin
+ * leer) geschieht nichts, gezeichnet wird beim Oeffnen. */
 static void
 Redraw(void)
 {

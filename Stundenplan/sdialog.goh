@@ -35,6 +35,11 @@
 
 /* ---------- Plan einrichten ---------- */
 
+/* Plan einrichten: Rolle, Ueberschrift, Klasse oder Name, Schul-
+ * jahr, Tage, Stunden und A/B-Wochen. GIT_MULTIPLE_RESPONSE
+ * heisst: OK und Abbrechen stehen in der Antwortleiste, das
+ * Fenster schliesst sich nicht von selbst. Gefuellt und gelesen
+ * wird es in sfenster.goh (SetupOpen, SetupApply). */
 @object GenInteractionClass SSetupDialog = {
     GI_visMoniker = "Plan einrichten";
     GI_comp = @SSeRole, @SSeTexts, @SSeNums, @SSeAB, @SSeThis, @SSeOK, @SSeCancel;
@@ -125,6 +130,10 @@
 
 /* ---------- Stundenzeiten ---------- */
 
+/* Stundenzeiten: links die Liste aller Stunden (dynamisch, ihre
+ * Zeilen liefert TimeQuery), rechts die Zeiten der gewaehlten
+ * Stunde und darunter das Berechnen aus Dauer und Pausen.
+ * Gearbeitet wird auf einer Kopie, erst OK uebernimmt. */
 @object GenInteractionClass STimeDialog = {
     GI_visMoniker = "Stundenzeiten";
     GI_comp = @STiMain, @STiOK, @STiCancel;
@@ -250,6 +259,11 @@
 
 /* ---------- Faecher ---------- */
 
+/* Faecher: links die Liste in alphabetischer Reihenfolge
+ * (SubjQuery), rechts Name, Kuerzel, Lehrer oder Klasse, Raum
+ * und die Farbfelder. Aenderungen werden beim Wechsel des Fachs
+ * und beim Schliessen uebernommen (SubjStore), es gibt kein
+ * Abbrechen, das sie verwerfen wuerde. */
 @object GenInteractionClass SSubjDialog = {
     GI_visMoniker = "F\212cher";
     GI_comp = @SSuMain, @SSuOK, @SSuNew, @SSuDel, @SSuClose;
@@ -426,6 +440,9 @@
 
 /* ---------- Stunde bearbeiten ---------- */
 
+/* Stunde bearbeiten: Fach aus der Liste waehlen (erste Zeile
+ * '(frei)') und einen abweichenden Raum eintragen. Die
+ * Ueberschrift setzt CellOpen je nach gewaehltem Feld. */
 @object GenInteractionClass SCellDialog = {
     GI_visMoniker = "Stunde bearbeiten";
     GI_comp = @SCeWhere, @SCeList, @SCeRoom, @SCeOK, @SCeCancel;
@@ -463,6 +480,10 @@
 
 /* ---------- Eintrag in der Kalenderwoche ---------- */
 
+/* Eintrag einer Stunde: links alle Eintraege dieser Stunde plus
+ * '(neuer Eintrag)' als letzte Zeile (EntryQuery), rechts Art,
+ * Erledigt, Text und der Knopf zur naechsten Stunde desselben
+ * Fachs. Ueberschrift und Felder setzt EntryOpen/EntrySelect. */
 @object GenInteractionClass SEntryDialog = {
     GI_visMoniker = "Eintrag";
     GI_comp = @SEnWhere, @SEnMain, @SEnText, @SEnOK, @SEnDel, @SEnCancel;

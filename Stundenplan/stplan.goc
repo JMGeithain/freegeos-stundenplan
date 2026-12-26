@@ -577,6 +577,8 @@ static Boolean sPrinting;               /* gezeichnet wird fuer den Drucker */
  *              Ansicht: Fenster, Maus, Tastatur
  ***********************************************************************/
 
+/* Ansicht geht auf: Fenster und Groesse merken. Gezeichnet wird
+ * erst bei MSG_META_EXPOSED, wenn GEOS die Flaeche freigibt. */
 @method SProcessClass, MSG_META_CONTENT_VIEW_WIN_OPENED
 {
     sWin = viewWindow;
@@ -584,6 +586,7 @@ static Boolean sPrinting;               /* gezeichnet wird fuer den Drucker */
     sH = viewHeight;
 }
 
+/* Ansicht zu: kein Fenster mehr, Redraw tut dann nichts. */
 @method SProcessClass, MSG_META_CONTENT_VIEW_WIN_CLOSED
 {
     sWin = NullHandle;
@@ -631,6 +634,10 @@ static Boolean sPrinting;               /* gezeichnet wird fuer den Drucker */
  *              Menues und Knoepfe
  ***********************************************************************/
 
+/* Menues und Knopfleiste sind duenne Huellen: Jede Nachricht ruft
+ * genau eine Funktion in sablauf.goh oder sfenster.goh. So gibt
+ * es fuer jeden Befehl nur einen Weg, egal ob er aus dem Menue,
+ * von der Knopfleiste oder von der Tastatur kommt. */
 @method SProcessClass, MSG_SP_SET_VIEW   { ShowView(selection); }
 @method SProcessClass, MSG_SP_PREV       { GoWeek(-1); }
 @method SProcessClass, MSG_SP_TODAY      { GoWeek(0); }

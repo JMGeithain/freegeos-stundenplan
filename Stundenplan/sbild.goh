@@ -84,6 +84,9 @@ PArea(const SColor *c)
     if (sRgb) GrSetAreaColor(curGs, CF_RGB, c->r, c->g, c->b);
     else GrSetAreaColor(curGs, CF_INDEX, c->idx, 0, 0);
 }
+/* Linienfarbe; wie PArea und PText: genauer Farbton ab 256 Farben
+ * (sRgb), sonst der naechste der 16 Grundfarben (idx). Beim
+ * Drucken ist sRgb immer wahr, der Drucker rastert selbst. */
 static void
 PLine(const SColor *c)
 {
@@ -128,6 +131,7 @@ Font(word size, Boolean bold)
     else GrSetTextStyle(curGs, 0, TS_BOLD);
 }
 
+/* Breite eines Textes in der eingestellten Schrift. */
 static sword
 Width(const char *s)
 {
@@ -150,6 +154,7 @@ TextRight(const char *s, sword x, sword y)
 {
     OutText(x - Width(s), y, s, 0);
 }
+/* Text mittig um x; rechtsbuendig steht darueber (TextRight). */
 static void
 TextCenter(const char *s, sword x, sword y)
 {
@@ -199,6 +204,13 @@ Wrap(const char *s, sword x, sword y, sword w, sword lh, word max)
 {
     word start = 0, end = 0, i = 0, lines = 0;      /* Zeile = s[start..end) */
 
+    /* Wort fuer Wort weitergehen: end ist das Ende der Zeile,
+     * die noch passt, i das Ende des naechsten Wortes. Passt das
+     * Wort nicht mehr, wird die Zeile bis end gezeichnet und mit
+     * diesem Wort neu begonnen. Ein einzelnes zu langes Wort wird
+     * nicht getrennt, sondern am Ende von TextFit gekuerzt. In der
+     * letzten erlaubten Zeile wird der Rest mit '...' abgeschnitten,
+     * statt ihn einfach wegzulassen. */
     while (lines < max) {
         while (s[i] == ' ') i++;
         while (s[i] && s[i] != ' ') i++;            /* hinter das naechste Wort */
@@ -236,6 +248,12 @@ LayoutTable(void)
     word  i, gaps = 0;
     sword gap = tb.h / 90 + 2, top, avail;
 
+    /* Grosse Pausen (mindestens 10 Minuten zwischen zwei Stunden)
+     * bekommen einen schmalen Zwischenraum in der Tabelle, damit
+     * man sie sieht. Die Zeilenhoehen werden mit Restverteilung
+     * gerechnet (avail * i / nLess), damit sich Rundungsfehler
+     * nicht ueber die Stunden aufsummieren und die letzte Zeile
+     * genau am unteren Rand endet. */
     for (i = 1; i < sPlan.nLess; i++) {
         if (sPlan.from[i] >= sPlan.to[i - 1] + 10) gaps++;
     }
@@ -404,6 +422,10 @@ DrawEntries(word date, word less, sword x, sword y, sword x2, sword y2)
     n = FindEntries(date, (byte) less, &count);
     Font(tb.small, FALSE);
     while (count--) {
+        /* Platz im Feld auf die Eintraege verteilen: Jeder weitere
+         * Eintrag bekommt mindestens eine Zeile, der erste darf den
+         * Rest umbrechen. Ist gar kein Platz mehr, wird der Rest
+         * weggelassen statt ueber den Feldrand zu schreiben. */
         max = y + lh <= y2 + 1 ? (y2 + 1 - y) / lh : 0;
         if (!max) return;
         GetEntry(n++, &e);
@@ -450,6 +472,9 @@ DrawCell(word d, word less, Boolean sel)
         if (ValidSubj(c->subj)) s = &sPlan.subj[c->subj];
         room = CellRoom(c);
     }
+    /* Ausfall wird nur in der Kalenderwoche gezeigt, nicht im
+     * Plan und nicht auf dem Blatt zum Ausfuellen. Er faerbt das
+     * ganze Feld grau und nimmt den Farbstreifen weg. */
     if (tb.week && !tb.blank) off = IsCancelled(date, less);
 
     /* Grund, Farbstreifen, Rahmen; zum Ausfuellen bleibt der Grund weiss */
@@ -518,6 +543,10 @@ DrawTable(word day, word less)
     word  d, l, size;
     sword x1, x2, y1, y2, y;
 
+    /* Erst die Aufteilung ausrechnen, dann in dieser Reihenfolge
+     * malen: Pausen-Zwischenraeume als Grund, Kopfzeile, Zeit-
+     * spalte, Felder. Das gewaehlte Feld kommt zuletzt noch einmal
+     * obenauf, damit sein Rahmen nicht von Nachbarn uebermalt wird. */
     LayoutTable();
 
     /* Zwischenraeume der grossen Pausen */
@@ -626,6 +655,9 @@ DrawTable(word day, word less)
 /* Spalten in Tausendstel der Breite: Haken, Datum, Stunde, Fach, Art, Text */
 static const word listCol[7] = { 0, 34, 194, 272, 430, 610, 1000 };
 
+/* Linke Kante einer Listenspalte; die Breiten stehen in listCol
+ * als Tausendstel, damit Bildschirm und Druck dieselbe Aufteilung
+ * bekommen, egal wie breit die Seite ist. */
 static sword
 ListX(sword x, sword w, word i)
 {

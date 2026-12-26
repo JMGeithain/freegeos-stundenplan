@@ -145,6 +145,8 @@ SetCell(word subj)
     curGs = NullHandle;
 }
 
+/* Stunde in die Zwischenablage des Programms kopieren (Fach und
+ * Raum); Einfuegen wird danach freigegeben. */
 static void
 CopyCell(void)
 {
@@ -154,6 +156,8 @@ CopyCell(void)
     Enable(@SEPaste, TRUE);
 }
 
+/* Kopierte Stunde in das gewaehlte Feld setzen; Remember macht
+ * den Schritt rueckgaengig, Changed sichert und zeichnet neu. */
 static void
 PasteCell(void)
 {
@@ -175,6 +179,9 @@ Undo(void)
     p = MemLock(sUndo);
     a = (byte *) p;
     b = (byte *) &sPlan;
+    /* Rueckgaengig tauscht die beiden Fassungen byteweise, statt
+     * nur zurueckzukopieren: So ist ein zweites Rueckgaengig das
+     * Wiederherstellen, ohne dass es dafuer eigenen Code braucht. */
     for (i = 0; i < sizeof(SPlan); i++) {       /* beide Fassungen tauschen */
         x = a[i];
         a[i] = b[i];
@@ -267,6 +274,9 @@ CleanUp(void)
     word n;
 
     if (!sFile || !Ask(@StrFrageAlt)) return;
+    /* Die Eintraege sind sortiert, die alten stehen vorn: Alles
+     * vor dem Stichtag (heute minus vier Wochen) ist ein Block
+     * am Anfang und wird in einem Zug geloescht. */
     n = FindEntries(sToday - 28, ALL_DAY, NULL);
     if (n) HugeArrayDelete(sFile, sPlan.entries, n, 0);
     ShowView(sView);
@@ -318,6 +328,9 @@ HandleClick(sword x, sword y, Boolean dbl)
 {
     word d, l, i;
 
+    /* In der Liste entscheidet die Spalte: Klick aufs Kaestchen
+     * (links von Spalte 1) hakt ab, sonst wird die Zeile gewaehlt
+     * und ein Doppelklick oeffnet den Eintrag. */
     if (sView == V_LIST) {
         if (y < HDR_H + 20) return;
         i = sListTop + (word) ((y - HDR_H - 20) / LIST_ROW);
@@ -363,6 +376,10 @@ TypeSubject(char ch)
 {
     word i, k, start = 0, cur = sPlan.cell[sAB][sDay][sLess].subj;
 
+    /* Gesucht wird ab dem Fach nach dem jetzigen, wenn es mit
+     * demselben Buchstaben beginnt; so blaettert wiederholtes
+     * Tippen durch alle Faecher mit diesem Anfangsbuchstaben.
+     * Die Reihenfolge ist die alphabetische aus sOrder. */
     ch = (char) toupper(ch);
     if (ValidSubj(cur) && toupper(sPlan.subj[cur].name[0]) == ch) {
         start = OrderPos(cur) + 1;
@@ -391,6 +408,12 @@ HandleKey(word ch)
 {
     Boolean week = sView == V_WEEK, list = sView == V_LIST;
 
+    /* Buchstaben und Leertaste zuerst: In der Liste hakt die
+     * Leertaste ab, im Plan wendet sie das Werkzeug an oder setzt
+     * ein Fach per Anfangsbuchstabe, in der Woche tut sie nichts.
+     * Steuertasten (Pfeile, Enter, Entf) stehen darunter. Was hier
+     * nicht verbraucht wird (FALSE), geht an die Ansicht zurueck,
+     * damit Menuekuerzel weiter funktionieren. */
     if ((ch >> 8) != CS_CONTROL) {
         if (list) {
             if ((byte) ch != ' ') return FALSE;

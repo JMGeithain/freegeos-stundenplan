@@ -59,6 +59,10 @@
 
 /* ---------- Bearbeiten ---------- */
 
+/* Bearbeiten: Rueckgaengig, Ausschneiden/Kopieren/Einfuegen einer
+ * Stunde, Stunde bearbeiten und loeschen, Woche kopieren und
+ * leeren, alte Eintraege loeschen. Was gerade nicht geht, graut
+ * UpdateButtons aus; die Nachrichten gehen an den Prozess. */
 @object GenInteractionClass SEditMenu = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
     GI_states = @default & ~GS_ENABLED;
@@ -128,6 +132,9 @@
 
 /* ---------- Ansicht ---------- */
 
+/* Ansicht: die drei Ansichten als Auswahl, dazu Wochen blaettern,
+ * A/B wechseln und der Filter der Aufgabenliste. Dieselben
+ * Befehle stehen auch in der Knopfleiste (stplan.goc). */
 @object GenInteractionClass SViewMenu = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
     GI_states = @default & ~GS_ENABLED;
@@ -200,6 +207,8 @@
 
 /* ---------- Plan ---------- */
 
+/* Plan: die drei Dialoge zum Einrichten, zu den Faechern und zu
+ * den Stundenzeiten oeffnen. */
 @object GenInteractionClass SPlanMenu = {
     GI_attrs = @default | GA_KBD_SEARCH_PATH;
     GI_states = @default & ~GS_ENABLED;
@@ -228,6 +237,9 @@
  * macht ihn sichtbar; er darf hier noch nicht USABLE sein. */
 @start PrintUI;
 
+/* Eigene Auswahl im Druckdialog des PrintControl: was gedruckt
+ * wird, ob Faecher farbig sind und ob Uhrzeiten dabei stehen.
+ * Ausgewertet wird sie in MSG_PRINT_START_PRINTING. */
 @object GenInteractionClass SPrintOpts = {
     GI_comp = @SPrintList, @SPrintBool;
     GI_states = @default & ~GS_USABLE;

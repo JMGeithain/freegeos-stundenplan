@@ -22,6 +22,8 @@ HideDialog(optr dlg)
     @send dlg::MSG_GEN_GUP_INTERACTION_COMMAND(IC_DISMISS);
 }
 
+/* Alle Dialoge schliessen, wenn das Dokument geschlossen wird,
+ * damit keiner auf einen Plan zeigt, den es nicht mehr gibt. */
 static void
 CloseDialogs(void)
 {
@@ -39,6 +41,8 @@ SetText(optr o, const char *s)
 {
     @call o::MSG_VIS_TEXT_REPLACE_ALL_PTR(s, 0);
 }
+/* Textfeld auslesen, aber nur, wenn er in das Ziel passt; die
+ * Feldlaenge (GTXI_maxLength) haelt ihn ohnehin kurz genug. */
 static void
 GetText(optr o, char *d, word max)
 {
@@ -47,6 +51,8 @@ GetText(optr o, char *d, word max)
     }
 }
 
+/* Zahlenfeld, Auswahl und Kaestchen setzen und auslesen; die
+ * Dialoge unten benutzen nur diese sechs Helfer. */
 static void
 SetNum(optr o, word n)
 {
@@ -89,6 +95,10 @@ SetList(optr o, word n, word sel)
 
 /* ---------- Plan einrichten ---------- */
 
+/* Dialog 'Plan einrichten' mit den Werten des Plans fuellen. Die
+ * Auswahl 'jetzige Woche ist A oder B' wird aus abShift und der
+ * heutigen Woche zurueckgerechnet, damit sie stimmt, was der
+ * Benutzer zuletzt eingestellt hat. */
 static void
 SetupOpen(void)
 {
@@ -118,6 +128,9 @@ WeekEmpty(word ab)
     return TRUE;
 }
 
+/* Dialog auslesen und in den Plan uebernehmen. Remember vorher,
+ * damit auch das Einrichten rueckgaengig geht; Changed sichert
+ * und baut die Ansicht neu auf. */
 static void
 SetupApply(void)
 {
@@ -181,6 +194,9 @@ TimeSelect(word less)
     SetNum(@STiTM, sDlgTo[less] % 60);
 }
 
+/* Zeiten in die Arbeitskopie des Dialogs (sDlgFrom/sDlgTo)
+ * kopieren: Erst OK uebernimmt sie, Abbrechen laesst den Plan
+ * unveraendert. Dasselbe Muster bei den Faechern (SubjStore). */
 static void
 TimeOpen(void)
 {
@@ -213,6 +229,11 @@ TimeApply(void)
 
     if (!sFile) return;
     TimeStore();
+    /* Jede Stunde muss nach ihrem Beginn enden, vor Mitternacht
+     * liegen und darf erst nach der vorigen beginnen (Pausen
+     * duerfen auch null sein). Bei einem Fehler wird die betroffene
+     * Stunde gewaehlt und das Fenster bleibt offen, statt falsche
+     * Zeiten in den Plan zu schreiben. */
     for (i = 0; i < sPlan.nLess; i++) {
         if (sDlgTo[i] <= sDlgFrom[i] || sDlgTo[i] >= 24 * 60 ||
             (i && sDlgFrom[i] < sDlgTo[i - 1])) {
@@ -273,6 +294,9 @@ SubjFields(void)
     SetItem(@SSuColor, s->color);
 }
 
+/* Fachdialog oeffnen: Beschriftung Lehrer oder Klasse je nach
+ * Rolle, Liste in alphabetischer Reihenfolge, Felder des
+ * gewaehlten Fachs. Ohne gueltiges Fach wird das erste genommen. */
 static void
 SubjOpen(void)
 {
@@ -334,6 +358,10 @@ SubjSelect(word item)
     SubjFields();
 }
 
+/* Neues Fach auf dem ersten freien Platz anlegen. Die Farbe
+ * wechselt mit der Platznummer, damit neue Faecher nicht alle
+ * gleich aussehen; der Name ist ausgewaehlt und kann sofort
+ * ueberschrieben werden. */
 static void
 SubjNew(void)
 {
@@ -396,6 +424,9 @@ SubjDelete(void)
 
 /* ---------- Stunde bearbeiten ---------- */
 
+/* Dialog fuer eine Stunde: Ueberschrift aus Tag, Stunde und
+ * Woche, Liste aller Faecher mit '(frei)' als erster Zeile
+ * (darum +1 bei der Auswahl), dazu der abweichende Raum. */
 static void
 CellOpen(void)
 {
@@ -417,6 +448,8 @@ CellOpen(void)
     ShowDialog(@SCellDialog);
 }
 
+/* Auswahl uebernehmen: Zeile 0 heisst frei und loescht auch den
+ * Raum, sonst Fach aus sOrder und Raum aus dem Feld. */
 static void
 CellApply(void)
 {
@@ -611,6 +644,9 @@ EntryApply(void)
     EntryDone();
 }
 
+/* Gewaehlten Eintrag loeschen und die Woche zeigen, in der er
+ * stand (EntryDone). Der neue Eintrag (letzte Zeile) kann nicht
+ * geloescht werden, er existiert noch gar nicht. */
 static void
 EntryDelete(void)
 {

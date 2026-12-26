@@ -36,6 +36,10 @@ PrintHead(const char *left, const char *right)
 }
 
 /* Tabelle in ein Rechteck der Druckseite zeichnen */
+/* Tabelle in ein Rechteck der Seite: tb einstellen und denselben
+ * Zeichencode wie am Bildschirm benutzen (DrawTable). Die
+ * Linienbreite wird auf einen halben Punkt gesetzt, weil die
+ * Standardlinie auf Papier zu dick waere. */
 static void
 PrintTable(sword x, sword y, sword w, sword h, word ab, Boolean week, Boolean blank)
 {
@@ -52,6 +56,9 @@ PrintTable(sword x, sword y, sword w, sword h, word ab, Boolean week, Boolean bl
 }
 
 /* Seitenzahl zu einer Auswahl im Druckdialog */
+/* Seitenzahl vor dem Drucken melden, damit der Druckdialog sie
+ * anzeigen kann: Plan eine Seite je Woche, Liste so viele wie
+ * Zeilen passen (aufgerundet), alles andere eine Seite. */
 static word
 PrintPages(word what)
 {
@@ -131,6 +138,9 @@ PrintAll(word what, Boolean times)
     word i, n = PrintPages(what);
 
     tb.times = times;
+    /* Seite fuer Seite, jede mit eigenem Grafikzustand (Save und
+     * Restore), damit Farben und Linien einer Seite die naechste
+     * nicht beeinflussen. GrNewPage wirft das Blatt aus. */
     for (i = 0; i < n; i++) {
         GrSaveState(curGs);
         if (what == PRT_LIST) {

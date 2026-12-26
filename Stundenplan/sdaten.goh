@@ -47,12 +47,15 @@ AddTime(char *d, word min)
 
 /* ---------- Datum: Tage seit 1.1.1980 (ein Dienstag) ---------- */
 
+/* Schaltjahr nach dem gregorianischen Kalender: durch 4 teilbar,
+ * aber nicht durch 100, ausser durch 400. */
 static Boolean
 IsLeap(word y)
 {
     return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
 }
 
+/* Laenge eines Monats; nur der Februar haengt vom Jahr ab. */
 static word
 MonthLen(word y, word m)
 {
@@ -65,6 +68,10 @@ MonthLen(word y, word m)
 static word
 DayNum(word y, word m, word d)
 {
+    /* Tageszahl ab 1.1.1980: ganze Jahre und Monate aufaddieren.
+     * Keine Formel mit Resten, die Schleifen laufen hoechstens
+     * ueber die Jahre seit 1980 und sind dafuer leicht zu pruefen.
+     * FromDay unten macht genau das Gegenteil. */
     word n = d - 1, i;
 
     for (i = 1980; i < y; i++) n += IsLeap(i) ? 366 : 365;
@@ -78,6 +85,9 @@ FromDay(word n, word *y, word *m, word *d)
 {
     word len;
 
+    /* Jahre und dann Monate abziehen, bis der Rest in den
+     * laufenden Monat passt. Der Tag ist der Rest plus 1, weil
+     * die Tageszahl bei 0 beginnt, der Monatstag bei 1. */
     for (*y = 1980; n >= (len = IsLeap(*y) ? 366 : 365); (*y)++) n -= len;
     for (*m = 1; n >= (len = MonthLen(*y, *m)); (*m)++) n -= len;
     *d = n + 1;
@@ -87,6 +97,8 @@ FromDay(word n, word *y, word *m, word *d)
 static word
 WeekDay(word n)
 {
+    /* Der 1.1.1980 war ein Dienstag, also Wochentag 1 in der
+     * Zaehlung Montag = 0; daher das +1. */
     return (n + 1) % 7;
 }
 
@@ -97,6 +109,7 @@ MondayOf(word n)
     return n - WeekDay(n);
 }
 
+/* Heute als Tageszahl, aus der Systemuhr von GEOS. */
 static word
 Today(void)
 {
@@ -119,6 +132,9 @@ WeekNum(word monday)
 {
     word y, m, d;
 
+    /* Die Kalenderwoche gehoert zu dem Jahr, in dem ihr Donnerstag
+     * liegt (monday + 3). Gezaehlt wird dann, wie viele ganze
+     * Wochen seit dem 1.1. dieses Jahres vergangen sind, plus 1. */
     FromDay(monday + 3, &y, &m, &d);
     return (monday + 3 - DayNum(y, 1, 1)) / 7 + 1;
 }
@@ -141,6 +157,10 @@ AddDate(char *t, word n, Boolean year)
 static word
 WeekAB(word monday)
 {
+    /* Montage liegen sieben Tage auseinander, (monday + 1) / 7
+     * zaehlt sie durch. abShift dreht die Zuordnung so, dass die
+     * Woche, die der Benutzer als A bezeichnet hat, auch A ist;
+     * eingestellt wird das im Dialog 'Plan einrichten'. */
     return sPlan.abOn ? ((monday + 1) / 7 + sPlan.abShift) & 1 : 0;
 }
 
@@ -165,7 +185,16 @@ BuildOrder(void)
     word  i, k;
     sword c;
 
+    /* Einfuegesort ueber hoechstens 28 Faecher: Jedes vorhandene
+     * Fach wird an seine Stelle in sOrder geschoben. Die Nummer
+     * des Fachs selbst aendert sich nie, nur die Reihenfolge der
+     * Anzeige - Stunden und Eintraege verweisen auf die Nummer. */
     sNumSubj = 0;
+    /* Die Vorgabe-Faecher stehen als Liste in StrVorgabe, je drei
+     * Felder Name, Kuerzel, Farbe. Die Farbe wird von Hand aus
+     * den Ziffern gelesen, weil sie einstellig oder zweistellig
+     * sein kann (0 bis 11) und kein atoi dafuer bereitsteht.
+     * Uebrige Plaetze bleiben leer und sind damit frei. */
     for (i = 0; i < MAX_SUBJ; i++) {
         if (!ValidSubj(i)) continue;
         for (k = sNumSubj; k > 0; k--) {        /* einsortieren */
@@ -208,6 +237,8 @@ CountSubj(word subj)
 }
 
 /* Raum einer Stunde: eigener oder der uebliche des Fachs */
+/* Raum einer Stunde: eigener Eintrag schlaegt den ueblichen Raum
+ * des Fachs; ohne Fach und ohne Eintrag bleibt er leer. */
 static const char *
 CellRoom(const SCell *c)
 {
@@ -221,6 +252,10 @@ CellRoom(const SCell *c)
 static void
 LoadPlan(void)
 {
+    /* Der Kopfblock wird gesperrt, als Ganzes in sPlan kopiert und
+     * wieder freigegeben. Gearbeitet wird immer auf der Kopie;
+     * SavePlan schreibt sie zurueck. So muss kein Code einen
+     * gesperrten VM-Block ueber einen Dialog hinweg festhalten. */
     MemHandle mh;
     SPlan    *p = VMLock(sFile, VMGetMapBlock(sFile), &mh);
 
@@ -246,6 +281,9 @@ SavePlan(void)
 static void
 Remember(void)
 {
+    /* Nur eine Stufe Rueckgaengig: der ganze Plan vor der
+     * Aenderung. Eintraege sind davon nicht erfasst, darum fragen
+     * Loeschungen von Eintraegen vorher nach (DeleteSel). */
     *(SPlan *) MemLock(sUndo) = sPlan;
     MemUnlock(sUndo);
     sCanUndo = TRUE;
@@ -265,6 +303,10 @@ CalcTimes(word *from, word *to, word len, word p0, word p2, word p4, word p6)
 {
     word i, t = from[0];
 
+    /* Von der ersten Stunde an wird durchgerechnet, auch ueber
+     * die eingestellten Stunden hinaus bis MAX_LESS: Wer spaeter
+     * mehr Stunden einstellt, bekommt schon passende Zeiten.
+     * Die Pausen nach der 2., 4. und 6. Stunde sind die grossen. */
     for (i = 0; i < MAX_LESS; i++) {
         from[i] = t;
         to[i] = t + len;
@@ -289,6 +331,11 @@ InitFile(VMFileHandle file)
     const char *v = STR(@StrVorgabe);
     word        i, d, l, y, m, day;
 
+    /* Der neue SPlan wird der Kopfblock (Map-Block) der Datei;
+     * LoadPlan findet ihn spaeter genau dort wieder. Alles wird
+     * erst genullt, damit auch die Reservefelder (spare) einen
+     * bestimmten Wert haben und spaetere Fassungen sie nutzen
+     * koennen. */
     VMSetMapBlock(file, vb);
     p = VMLock(file, vb, &mh);
     memset(p, 0, sizeof(SPlan));
@@ -330,6 +377,7 @@ InitFile(VMFileHandle file)
 
 /* ---------- Eintraege der Kalenderwochen ---------- */
 
+/* Zahl der Eintraege im Huge Array der Datei. */
 static word
 NumEntries(void)
 {
@@ -352,6 +400,9 @@ GetEntry(word n, SEntry *e)
 static dword
 EntryKey(word date, byte less)
 {
+    /* Ein einziger Vergleichswert fuer die Reihenfolge: Datum
+     * oben, Stunde unten. ALL_DAY (0xff) wird durch das +1 zu 0
+     * und steht damit vor allen Stunden desselben Tages. */
     return ((dword) date << 8) | (byte) (less + 1);     /* ALL_DAY + 1 = 0 */
 }
 
@@ -370,6 +421,12 @@ FindEntries(word date, byte less, word *count)
     dword key = EntryKey(date, less);
     word  lo = 0, hi = NumEntries(), n = hi, mid;
 
+    /* Binaere Suche nach dem ersten Eintrag mit diesem Schluessel:
+     * lo ist die erste Stelle, die es sein koennte, hi die erste,
+     * die es nicht mehr sein kann. Am Ende ist lo die Einfuege-
+     * stelle, auch wenn es keinen Treffer gibt. Die Eintraege
+     * muessen dafuer immer sortiert bleiben; InsertEntry haelt
+     * diese Ordnung ein. */
     while (lo < hi) {
         mid = (lo + hi) / 2;
         GetEntry(mid, &e);
@@ -399,6 +456,7 @@ InsertEntry(const SEntry *e)
     return TRUE;
 }
 
+/* Eintrag n loeschen; die folgenden ruecken im Huge Array nach. */
 static void
 RemoveEntry(word n)
 {
@@ -426,6 +484,11 @@ BuildList(void)
     static SEntry e;
     word i, n;
 
+    /* Die Liste enthaelt nur Nummern der Eintraege, keine Kopien;
+     * gezeichnet wird aus dem Huge Array. Weil die Eintraege nach
+     * Datum sortiert sind, ist auch die Liste von selbst in der
+     * richtigen Reihenfolge. Die Auswahl wird am Ende in den
+     * gueltigen Bereich zurueckgeholt, falls sie herausgefallen ist. */
     sNumList = 0;
     if (!sFile) return;
     n = NumEntries();
@@ -454,6 +517,9 @@ NextLesson(word subj, word *date, byte *less)
 {
     word d, l, i, wd;
 
+    /* Tag fuer Tag bis vier Wochen voraus, Wochenenden und Tage
+     * ausserhalb des Plans ueberspringen. Welche Woche (A oder B)
+     * an einem Tag gilt, entscheidet WeekAB ueber seinen Montag. */
     for (i = 0, d = *date + 1; i < 28; i++, d++) {
         wd = WeekDay(d);
         if (wd >= sPlan.nDays) continue;
